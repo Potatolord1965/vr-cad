@@ -1,0 +1,198 @@
+// Evaluates a feature tree into B-rep geometry with OpenCascade (via replicad).
+// Pure with respect to the document: same document -> same shape. Runs in the
+// worker in the browser and directly in Node for tests.
+import * as R from "replicad";
+import type { Shape3D, Drawing, PlaneName } from "replicad";
+import { evaluate, type Scope } from "../model/expr";
+import { resolveParameters } from "../model/document";
+import type { CadDocument, Feature, Profile, Expr, EdgeSelector, BooleanOp } from "../model/types";
+
+export interface FeatureStatus {
+  id: string;
+  ok: boolean;
+  error?: string;
+  warning?: string;
+  ms: number;
+}
+
+export interface BuildResult {
+  shape: Shape3D | null;
+  status: FeatureStatus[];
+  paramErrors: Record<string, string>;
+  scope: Scope;
+  /** Feature id that produced each solid face index range is not tracked yet. */
+  ms: number;
+}
+
+const val = (e: Expr, scope: Scope, what: string): number => {
+  try {
+    return evaluate(e, scope);
+  } catch (err) {
+    throw new Error(`${what}: ${(err as Error).message}`);
+  }
+};
+
+const pos = (e: Expr, scope: Scope, what: string): number => {
+  const v = val(e, scope, what);
+  if (!(v > 0)) throw new Error(`${what} must be > 0 (got ${v})`);
+  return v;
+};
+
+export function drawProfile(p: Profile, scope: Scope): Drawing {
+  switch (p.kind) {
+    case "rect": {
+      const w = pos(p.width, scope, "Width");
+      const h = pos(p.height, scope, "Height");
+      const r = val(p.cornerRadius, scope, "Corner radius");
+      if (r < 0) throw new Error("Corner radius must be >= 0");
+      if (r * 2 >= Math.min(w, h)) throw new Error("Corner radius too large for rectangle");
+      return r > 0 ? R.drawRoundedRectangle(w, h, r) : R.drawRectangle(w, h);
+    }
+    case "circle":
+      return R.drawCircle(pos(p.radius, scope, "Radius"));
+    case "polygon": {
+      const n = Math.round(val(p.sides, scope, "Sides"));
+      if (n < 3 || n > 64) throw new Error("Sides must be between 3 and 64");
+      return R.drawPolysides(pos(p.radius, scope, "Radius"), n);
+    }
+    case "slot": {
+      const len = pos(p.length, scope, "Length");
+      const w = pos(p.width, scope, "Width");
+      if (len <= w) throw new Error("Slot length must exceed width");
+      const a = (len - w) / 2;
+      const r = w / 2;
+      return R.draw([-a, -r]).hLineTo(a).tangentArc(0, 2 * r).hLineTo(-a).tangentArc(0, -2 * r).close();
+    }
+  }
+}
+
+function combine(base: Shape3D | null, tool: Shape3D, op: BooleanOp): Shape3D {
+  if (op === "new" || !base) {
+    if (op === "cut" || op === "intersect") throw new Error(`Nothing to ${op} — add a body first`);
+    return tool;
+  }
+  switch (op) {
+    case "join": return base.fuse(tool);
+    case "cut": return base.cut(tool);
+    case "intersect": return base.intersect(tool);
+  }
+}
+
+function edgeFilter(sel: EdgeSelector, shape: Shape3D) {
+  const [[, , zmin], [, , zmax]] = shape.boundingBox.bounds;
+  return (e: R.EdgeFinder) => {
+    switch (sel) {
+      case "all": return e;
+      case "vertical": return e.inDirection("Z");
+      case "top": return e.inPlane("XY", zmax);
+      case "bottom": return e.inPlane("XY", zmin);
+      case "circular": return e.ofCurveType("CIRCLE");
+    }
+  };
+}
+
+/**
+ * Fillet/chamfer that degrades gracefully: OCCT fails the whole operation if any
+ * single edge can't be blended (seams, tangent edges, too-large radius). On
+ * failure we retry edge by edge and keep the ones that work.
+ */
+export function blend(
+  body: Shape3D, kind: "fillet" | "chamfer", size: number, sel: EdgeSelector,
+): { shape: Shape3D; warning?: string } {
+  const run = (filter: R.FinderFunction<R.EdgeFinder, R.AnyShape>) =>
+    kind === "fillet" ? body.fillet(size, filter) : body.chamfer(size, filter);
+  const edges = body.findEdges(edgeFilter(sel, body) as R.FinderFunction<R.EdgeFinder, R.AnyShape>);
+  if (edges.length === 0) throw new Error("No edges match this selection");
+  try {
+    return { shape: run((e) => e.inList(edges)) };
+  } catch {
+    const good = edges.filter((edge) => {
+      try { run((e) => e.inList([edge])).delete(); return true; } catch { return false; }
+    });
+    if (good.length === 0) throw new Error(`Could not ${kind} any of ${edges.length} edges (edges may be smooth/tangent, or the size is too large)`);
+    const shape = run((e) => e.inList(good));
+    return { shape, warning: `${edges.length - good.length} of ${edges.length} edges skipped (smooth/tangent or too small)` };
+  }
+}
+
+function requireBody(shape: Shape3D | null, what: string): Shape3D {
+  if (!shape) throw new Error(`${what} needs an existing body`);
+  return shape;
+}
+
+type Applied = Shape3D | { shape: Shape3D; warning?: string };
+
+function applyFeature(f: Feature, shape: Shape3D | null, scope: Scope): Applied {
+  switch (f.type) {
+    case "extrude": {
+      const d = val(f.distance, scope, "Distance");
+      if (d === 0) throw new Error("Distance must not be 0");
+      const [cx, cy] = [val(f.center[0], scope, "Center X"), val(f.center[1], scope, "Center Y")];
+      const tool = drawProfile(f.profile, scope)
+        .translate(cx, cy)
+        .sketchOnPlane(f.plane as PlaneName, val(f.offset, scope, "Offset"))
+        .extrude(d) as Shape3D;
+      return combine(shape, tool, f.op);
+    }
+    case "revolve": {
+      const off = val(f.axisOffset, scope, "Axis offset");
+      const angle = val(f.angle, scope, "Angle");
+      if (!(angle > 0 && angle <= 360)) throw new Error("Angle must be in (0, 360]");
+      const drawing = drawProfile(f.profile, scope);
+      const [[xmin]] = drawing.boundingBox.bounds;
+      if (xmin + off < -1e-9) throw new Error("Profile crosses the revolve axis");
+      const sketch = drawing.translate(off, 0).sketchOnPlane(f.plane as PlaneName) as R.Sketch;
+      // Revolve around the sketch plane's local Y axis through the plane origin.
+      const plane = R.createNamedPlane(f.plane as PlaneName);
+      const tool = sketch.revolve(plane.yDir.toTuple(), { origin: plane.origin.toTuple(), angle }) as Shape3D;
+      return combine(shape, tool, f.op);
+    }
+    case "fillet": {
+      const body = requireBody(shape, "Fillet");
+      return blend(body, "fillet", pos(f.radius, scope, "Radius"), f.edges);
+    }
+    case "chamfer": {
+      const body = requireBody(shape, "Chamfer");
+      return blend(body, "chamfer", pos(f.distance, scope, "Distance"), f.edges);
+    }
+    case "shell": {
+      const body = requireBody(shape, "Shell");
+      const [[, , zmin], [, , zmax]] = body.boundingBox.bounds;
+      const z = f.openFace === "top" ? zmax : zmin;
+      return body.shell(pos(f.thickness, scope, "Thickness"), (face) => face.inPlane("XY", z));
+    }
+  }
+}
+
+function friendly(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  // OCCT throws raw WebAssembly exceptions with no message.
+  return "Geometry kernel could not compute this feature (try smaller values)";
+}
+
+export function buildDocument(doc: CadDocument): BuildResult {
+  const t0 = performance.now();
+  const { scope, errors: paramErrors } = resolveParameters(doc.parameters);
+  const status: FeatureStatus[] = [];
+  let shape: Shape3D | null = null;
+  const last = doc.rollback ?? doc.features.length - 1;
+
+  doc.features.forEach((f, i) => {
+    const t = performance.now();
+    if (i > last || f.suppressed) {
+      status.push({ id: f.id, ok: true, ms: 0 });
+      return;
+    }
+    try {
+      const out = applyFeature(f, shape, scope);
+      const res = "shape" in out ? out : { shape: out, warning: undefined };
+      shape = res.shape;
+      status.push({ id: f.id, ok: true, warning: res.warning, ms: performance.now() - t });
+    } catch (err) {
+      // Failed features are skipped so downstream features still evaluate.
+      status.push({ id: f.id, ok: false, error: friendly(err), ms: performance.now() - t });
+    }
+  });
+
+  return { shape, status, paramErrors, scope, ms: performance.now() - t0 };
+}

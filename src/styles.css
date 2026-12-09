@@ -1,0 +1,67 @@
+:root {
+  --bg: #15181d; --panel: #1d2127; --panel2: #252a31; --line: #343a42;
+  --text: #e6ebf1; --muted: #8b95a1; --accent: #3b82f6; --err: #ff7b72; --warn: #e3b341; --ok: #7ee787;
+  font: 13px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; color: var(--text);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); }
+body { display: grid; grid-template-rows: auto 1fr auto; }
+button {
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+button.mini { padding: 0 6px; font-size: 12px; line-height: 18px; }
+input, select {
+  background: var(--bg); color: var(--text); border: 1px solid var(--line);
+  border-radius: 5px; padding: 4px 6px; font: inherit; width: 100%; min-width: 0;
+}
+input:focus, select:focus { outline: none; border-color: var(--accent); }
+input.invalid { border-color: var(--err); }
+
+#toolbar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+#toolbar .group { display: flex; gap: 4px; }
+#toolbar .spacer { flex: 1; }
+.brand { letter-spacing: 0.05em; margin-right: 6px; }
+
+main { display: grid; grid-template-columns: 270px 1fr 280px; min-height: 0; }
+aside { background: var(--panel); overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 14px; }
+#left { border-right: 1px solid var(--line); }
+#right { border-left: 1px solid var(--line); }
+h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+#viewport { position: relative; min-width: 0; min-height: 0; }
+#viewport canvas { display: block; width: 100%; height: 100%; }
+#loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
+
+.param { display: grid; grid-template-columns: 1fr 1.2fr auto 18px; gap: 4px; align-items: center; margin-bottom: 4px; }
+.param .val { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; font-size: 12px; }
+.param .err { color: var(--err); }
+.x { background: none; border: none; color: var(--muted); padding: 0; }
+.x:hover { color: var(--err); }
+
+#tree { list-style: none; margin: 0; padding: 0; }
+#tree li { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+#tree li:hover { background: var(--panel2); }
+#tree li.selected { background: #1f3a63; border-color: var(--accent); }
+#tree li.suppressed .name, #tree li.rolled .name { opacity: 0.45; text-decoration: line-through; }
+#tree li.rolled { opacity: 0.6; }
+#tree .icon { width: 16px; text-align: center; color: var(--muted); }
+#tree .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tree .st-err { color: var(--err); }
+#tree .st-warn { color: var(--warn); }
+#tree .acts { display: none; gap: 2px; }
+#tree li:hover .acts, #tree li.selected .acts { display: flex; }
+#tree .acts button { padding: 0 4px; font-size: 11px; line-height: 16px; }
+#tree li.rollback-bar { cursor: default; justify-content: center; color: var(--warn); font-size: 11px; border: 1px dashed var(--warn); }
+
+#props .field { display: grid; grid-template-columns: 92px 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
+#props label { color: var(--muted); }
+#props .evald { grid-column: 2; font-size: 11px; color: var(--muted); margin-top: -4px; }
+#props .error { background: #3b1d1d; color: var(--err); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+#props .warning { background: #3a3117; color: var(--warn); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+#props h3 { font-size: 12px; margin: 12px 0 6px; color: var(--muted); font-weight: 600; }
+.hint { color: var(--muted); }
+#status { padding: 4px 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; display: flex; gap: 16px; }
+#status .err { color: var(--err); }
