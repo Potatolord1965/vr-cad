@@ -18,7 +18,7 @@ quest/             Native Quest app (Godot 4.8, OpenXR)
 **Quest** (2, 3, 3S or Pro, with developer mode on)
 
 1. Download `vr-cad-quest` from the newest [Quest app run](../../actions/workflows/quest.yml) and unzip it.
-2. Install it: `adb install -r vr-cad.apk`, or drag it into SideQuest.
+2. Install it: `adb install vr-cad.apk`, or drag it into SideQuest. To update, uninstall the old version first, because every build is signed with a new test key.
 3. Open **VR CAD** (under Unknown Sources) on the same Wi-Fi, pick your laptop and enter the code.
 
 ## Use
