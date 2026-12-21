@@ -13,3 +13,7 @@ echo "$sha256  $work/addon.zip" | sha256sum -c -
 unzip -q "$work/addon.zip" -d "$work"
 rm -rf "$here/quest/addons/godotopenxrvendors"
 cp -R "$work/asset/addons/godotopenxrvendors" "$here/quest/addons/"
+# Godot 4.8 crashes on exit when it discovers this plugin during its first
+# import. Listing the plugin beforehand avoids that.
+mkdir -p "$here/quest/.godot"
+echo "res://addons/godotopenxrvendors/plugin.gdextension" > "$here/quest/.godot/extension_list.cfg"
