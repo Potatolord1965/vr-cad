@@ -1,60 +1,59 @@
 # VR CAD
 
-Parametric CAD that runs in the browser on desktop and in VR on Meta Quest (WebXR).
-
-## Stack
-
-- **TypeScript + Vite**, **Three.js** for rendering and WebXR
-- **OpenCascade (OCCT)** B-rep kernel compiled to WASM, via [replicad](https://replicad.xyz), running in a **Web Worker**
-- **PlaneGCS** (FreeCAD's 2D constraint solver, WASM) for sketches — validated in the spike, UI integration next
-- Documents are a **JSON feature tree** with persistent IDs, rebuilt deterministically by the kernel
-
-## Run it
-
-```bash
-npm install
-npm run dev        # https://localhost:5173 (self-signed cert)
-npm test           # unit + kernel tests (OCCT runs in Node)
-npm run build
-```
-
-### On a Meta Quest
-
-WebXR needs HTTPS. `npm run dev` serves HTTPS on your LAN:
-
-1. Run `npm run dev` on your PC; note the `Network:` URL (e.g. `https://192.168.1.20:5173`).
-2. Open that URL in the Quest Browser (same Wi-Fi), accept the certificate warning.
-3. Press **Enter VR**.
-
-## Features (phase 1)
-
-| Area | What works |
-|---|---|
-| Features | Extrude, Revolve (new / join / cut / intersect), Fillet, Chamfer, Shell |
-| Profiles | Rectangle (rounded), circle, polygon, slot; placed on XY/XZ/YZ with offset and center |
-| Parameters | Named parameters; every field takes expressions (`width / 2 + 3`); renaming a parameter rewrites references |
-| Tree | Reorder, suppress, roll back, delete, rename; failed features show the error and the rest still build |
-| Edges | Semantic edge sets (all / vertical / top / bottom / circular) — stable across rebuilds; unblendable edges are skipped with a warning |
-| Files | Autosave to browser storage, save/open `.vrcad.json`, export **STEP** and **STL** |
-| Desktop | Orbit/pan/zoom, view presets, undo/redo (Ctrl+Z / Ctrl+Shift+Z), Delete, `F` to fit |
-| VR | Grip to grab the model, both grips to scale, right stick ↔ turn; select a feature with A/B and push the right stick ↕ to change its main dimension with live rebuild; X/Y undo/redo; wrist panel on the left controller |
-
-In VR, if a feature's value is a bare parameter (e.g. `thickness`), the stick edits the parameter so design intent is kept.
-
-## Layout
+Parametric CAD in a Meta Quest headset. FreeCAD runs on your laptop. The native Quest app shows its live window on one side, the 3D model on the other, and a toolbar on the back of your forearm.
 
 ```
-src/model/    document types, expressions, parameters, undo store (no 3D deps)
-src/kernel/   feature-tree evaluation with OCCT, meshing, worker + client
-src/app/      desktop UI and Three.js viewport
-src/xr/       WebXR session, controller input, wrist HUD
-test/         Vitest; kernel tests load the OCCT WASM in Node
+laptop/VRCADLink   FreeCAD add-on: streams the window and model, takes input
+quest/             Native Quest app (Godot 4.8, OpenXR)
 ```
 
-## Roadmap
+## Install
 
-1. ✅ Spike + desktop core (this)
-2. Constraint sketcher (PlaneGCS): lines/arcs/circles with dimensions → profiles for extrude/revolve
-3. Face/edge picking with persistent references; sketch on face
-4. VR editing: in-headset sketching, direct-manipulation handles, radial menus
-5. Polish: assemblies, measurement, Quest performance tuning
+**Laptop** (FreeCAD 1.1 or newer; tested with 26.3 on Linux)
+
+1. Copy `laptop/VRCADLink` into FreeCAD's `Mod` folder. To find it, run `App.getUserAppDataDir()` in FreeCAD's Python console.
+2. Restart FreeCAD and choose **Tools > Connect headset**. It shows a 6 digit code.
+3. If the firewall asks, allow FreeCAD on private networks (TCP 47810, UDP 47811).
+
+**Quest** (2, 3, 3S or Pro, with developer mode on)
+
+1. Download `vr-cad-quest` from the newest [Quest app run](../../actions/workflows/quest.yml) and unzip it.
+2. Install it: `adb install -r vr-cad.apk`, or drag it into SideQuest.
+3. Open **VR CAD** (under Unknown Sources) on the same Wi-Fi, pick your laptop and enter the code.
+
+## Use
+
+| | Controllers | Bare hands |
+|---|---|---|
+| Click, or pick a face or edge | Trigger | Pinch, or touch a panel |
+| Right click on the laptop screen | B or Y | |
+| Add to the selection | Hold B or Y, then trigger | |
+| Scroll the laptop screen | Thumbstick | |
+| Move and turn the model | Grip | Fist |
+| Scale the model | Grip with both hands | Two fists |
+| Move the laptop screen | Point at it and grip | Point at it and make a fist |
+| Toolbar | Look at the back of your left forearm | Same |
+
+The toolbar has FreeCAD's sketch, add, cut, modify and file commands, undo and redo, and − / + for the selected feature's dimensions. The menu can move it to the right arm or show your room behind the model.
+
+## Limits
+
+- One headset at a time, on a network you trust. The code keeps strangers out, but the picture and model are not encrypted.
+- Only FreeCAD's own window is shown and controlled, never the rest of the laptop.
+- On macOS the menu bar at the top of the screen is not part of FreeCAD's window, so the headset can't see it.
+- Planes, axes and origins are not drawn in 3D yet.
+
+## Develop
+
+See [docs/design.md](docs/design.md) and [docs/protocol.md](docs/protocol.md).
+
+```sh
+tools/get_openxr_vendors.sh                       # Quest plugin, needed once
+godot --headless --path quest --import
+godot --headless --path quest --xr-mode off --script tests/unit.gd
+FREECAD=/path/to/freecad GODOT=/path/to/godot python -m pytest laptop/tests
+```
+
+The last command runs the real app against a real FreeCAD with simulated hands. It needs a display (`xvfb-run` works).
+
+Code taken from other projects is listed in [THIRD_PARTY.md](THIRD_PARTY.md). The earlier browser prototype is in pull request 1.

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+  <name>VR CAD Link</name>
+  <description>Shows FreeCAD and its live 3D model in the VR CAD app on a Meta Quest headset.</description>
+  <version>0.1.0</version>
+  <license>LGPL-2.1-or-later</license>
+  <content>
+    <workbench>
+      <name>VR CAD Link</name>
+      <classname>VRCADLinkWorkbench</classname>
+      <subdirectory>./</subdirectory>
+      <freecadmin>1.1.0</freecadmin>
+    </workbench>
+  </content>
+</package>

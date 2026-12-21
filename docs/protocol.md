@@ -1,0 +1,30 @@
+# Protocol, version 1
+
+TCP port 47810, started by the headset. Little endian. Each message is `u32 length`, `u8 kind`, payload; `length` counts the kind and the payload.
+
+| Kind | Payload | Direction |
+|---|---|---|
+| 1 | JSON object with its type in `t` | both |
+| 2 | Picture: `u32 seq`, `u16 width`, `u16 height`, JPEG | to headset |
+| 3 | Mesh: `u32 size`, JSON header of that size, then arrays | to headset |
+
+**Finding the laptop.** The headset broadcasts `VRCAD?1` to UDP 47811. The laptop answers `{"name", "port"}`.
+
+**Pairing.** Laptop: `hello {version, nonce}`. Headset: `auth {version, proof}` where `proof` is the hex HMAC-SHA256 of the nonce, keyed with the 6 digit code. Laptop: `welcome {name}` or `refused {reason}` (`code`, `busy`, `version`). Five wrong codes make a new code. Anything else before pairing closes the connection.
+
+**Mesh.** The header has `id`, `label`, `matrix` (row major, millimetres, Z up), `color`, the counts `points`, `triangles`, `lines`, and `faces` (triangles per face), `edges` (points per edge), `borders` (edges around each face). Then: positions `f32x3`, normals `f32x3`, triangles `i32x3` (clockwise from outside), edge points `f32x3`. Face and edge *n* are FreeCAD's `Face(n+1)` and `Edge(n+1)`. A mesh replaces the one with the same `id`.
+
+| To headset | |
+|---|---|
+| `toolbar {groups, fixed}` | Commands with label, tip and PNG icon |
+| `state {document, selection, feature, enabled, typing}` | On every change. `feature` has the dimensions of the selection |
+| `remove {id}`, `scene_done`, `error {text}` | |
+
+| To laptop | |
+|---|---|
+| `ack {seq}` | Picture shown |
+| `pointer {action, x, y, button, steps}` | `move`, `down`, `up`, `wheel`; `x` and `y` from 0 to 1 |
+| `key {key}` or `key {text}` | |
+| `command {name}` | Only commands on the toolbar |
+| `select {id, part, add}` | |
+| `dimension {id, prop, value}` | |
