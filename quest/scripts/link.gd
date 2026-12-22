@@ -1,6 +1,6 @@
 class_name Link
 extends Node
-## Connection to FreeCAD on the laptop.
+## Connection to VR CAD on the laptop.
 
 signal found(laptops: Dictionary)
 signal connected(laptop: String)
@@ -87,10 +87,10 @@ func _process(delta: float) -> void:
 			_read()  # a refusal can arrive together with the end of the connection
 			if _tcp:
 				_fail("The connection to the laptop was lost." if is_paired
-						else "FreeCAD did not answer. Is Connect headset turned on?")
+						else "The laptop did not answer. Is Connect headset turned on?")
 			return
 	if _tcp and not is_paired and _waited > CONNECT_SECONDS:
-		_fail("FreeCAD did not answer. Are both on the same Wi-Fi?")
+		_fail("The laptop did not answer. Are both on the same Wi-Fi?")
 	_finish_frame()
 
 
@@ -166,7 +166,7 @@ func _receive_message(data: Dictionary) -> void:
 		"refused":
 			_fail({
 				"code": "That code is not right. Check the code on the laptop.",
-				"busy": "Another headset is already connected.",
+				"busy": "The laptop is busy. Try again in a moment.",
 				"version": "Update VR CAD on the headset and on the laptop.",
 			}.get(data.get("reason"), "The laptop refused the connection."))
 		"welcome":
@@ -177,7 +177,7 @@ func _receive_message(data: Dictionary) -> void:
 
 
 ## JPEG decoding takes longer than a headset frame, so it runs on a worker.
-## FreeCAD sends the next picture only after the acknowledgement, which keeps
+## The laptop sends the next picture only after the acknowledgement, which keeps
 ## the picture current on slow Wi-Fi.
 func _decode_frame(seq: int, jpeg: PackedByteArray) -> void:
 	if _decoding >= 0:

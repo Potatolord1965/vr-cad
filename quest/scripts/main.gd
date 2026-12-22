@@ -300,7 +300,7 @@ func _on_message(data: Dictionary) -> void:
 				_fitted = true
 				fit_model()
 		"error":
-			push_warning("FreeCAD: %s" % data.text)
+			push_warning("Laptop: %s" % data.text)
 
 
 func _input(event: InputEvent) -> void:

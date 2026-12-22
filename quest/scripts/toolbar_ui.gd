@@ -1,6 +1,6 @@
 class_name ToolbarUi
 extends PanelContainer
-## The toolbar on the forearm: FreeCAD's commands and the selected dimension.
+## The toolbar on the forearm: the laptop's commands and the selected dimension.
 
 signal command(name: String)
 signal dimension(id: String, prop: String, value: float)
@@ -63,7 +63,7 @@ func _dimension_button(row: Container, text: String, width: float, action: Calla
 	_dimension_buttons.append(button)
 
 
-## Fills the toolbar with what FreeCAD offers.
+## Fills the toolbar with what the laptop offers.
 func load_catalog(catalog: Dictionary) -> void:
 	for old: Node in _tabs.get_children() + _pages.get_children():
 		old.free()
@@ -158,6 +158,6 @@ func _show_dimension() -> void:
 
 func _change(direction: float) -> void:
 	var current := _current()
-	current.value += direction * STEPS[_step]  # shown at once, FreeCAD confirms it
+	current.value += direction * STEPS[_step]  # shown at once, the laptop confirms it
 	_show_dimension()
 	dimension.emit(_feature.id, current.name, current.value)

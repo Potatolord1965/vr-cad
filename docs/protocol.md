@@ -10,9 +10,9 @@ TCP port 47810, started by the headset. Little endian. Each message is `u32 leng
 
 **Finding the laptop.** The headset broadcasts `VRCAD?1` to UDP 47811. The laptop answers `{"name", "port"}`.
 
-**Pairing.** Laptop: `hello {version, nonce}`. Headset: `auth {version, proof}` where `proof` is the hex HMAC-SHA256 of the nonce, keyed with the 6 digit code. Laptop: `welcome {name}` or `refused {reason}` (`code`, `busy`, `version`). Five wrong codes make a new code. Anything else before pairing closes the connection.
+**Pairing.** Laptop: `hello {version, nonce}`. Headset: `auth {version, proof}` where `proof` is the hex HMAC-SHA256 of the nonce, keyed with the 6 digit code. Laptop: `welcome {name}` or `refused {reason}` (`code`, `busy`, `version`). Five wrong codes make a new code. A newly paired headset replaces the one before; `busy` means too many are waiting to pair. Anything else before pairing closes the connection.
 
-**Mesh.** The header has `id`, `label`, `matrix` (row major, millimetres, Z up), `color`, the counts `points`, `triangles`, `lines`, and `faces` (triangles per face), `edges` (points per edge), `borders` (edges around each face). Then: positions `f32x3`, normals `f32x3`, triangles `i32x3` (clockwise from outside), edge points `f32x3`. Face and edge *n* are FreeCAD's `Face(n+1)` and `Edge(n+1)`. A mesh replaces the one with the same `id`.
+**Mesh.** The header has `id`, `label`, `matrix` (row major, millimetres, Z up), `color`, the counts `points`, `triangles`, `lines`, and `faces` (triangles per face), `edges` (points per edge), `borders` (edges around each face). Then: positions `f32x3`, normals `f32x3`, triangles `i32x3` (clockwise from outside), edge points `f32x3`. Face and edge *n* are called `Face(n+1)` and `Edge(n+1)`. A mesh replaces the one with the same `id`.
 
 | To headset | |
 |---|---|

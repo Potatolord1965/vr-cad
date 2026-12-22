@@ -1,0 +1,42 @@
+name: Laptop app
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows, file: "release/*.exe", app: release/win-unpacked/VR CAD.exe }
+          - { os: macos-latest, name: macos, file: "release/*.dmg", app: release/mac-arm64/VR CAD.app/Contents/MacOS/VR CAD }
+          - { os: ubuntu-latest, name: linux, file: "release/*.AppImage", app: release/linux-unpacked/vr-cad }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run package
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Start the packaged app
+        shell: bash
+        env:
+          PACKAGED_APP: ${{ github.workspace }}/${{ matrix.app }}
+        run: ${{ matrix.name == 'linux' && 'xvfb-run -a ' || '' }}npx vitest run test/packaged.test.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vr-cad-${{ matrix.name }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error

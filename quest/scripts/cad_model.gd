@@ -1,7 +1,7 @@
 class_name CadModel
 extends Node3D
-## FreeCAD's model at real size, with faces and edges that can be picked.
-## Children use FreeCAD's axes: millimetres, Z up.
+## The laptop's model at real size, with faces and edges that can be picked.
+## Children use CAD axes: millimetres, Z up.
 
 const MILLIMETRE := 0.001
 const HOVER := Color(1.0, 0.85, 0.2)
@@ -120,8 +120,8 @@ func bounds() -> AABB:
 	return result
 
 
-## What a ray points at: {id, part, at, distance}. `part` is FreeCAD's name for
-## it, such as "Face3" or "Edge7".
+## What a ray points at: {id, part, at, distance}. `part` names a face
+## or edge, such as "Face3" or "Edge7".
 func pick(from: Vector3, direction: Vector3) -> Dictionary:
 	var best := {}
 	for id: String in parts:

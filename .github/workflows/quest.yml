@@ -45,10 +45,17 @@ jobs:
           godot --headless --path quest --import
           godot --headless --path quest --xr-mode off --script tests/unit.gd
 
-      - name: Test the laptop side
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Test together with the laptop app
         run: |
-          pip install -q pytest
-          python -m pytest -q laptop/tests
+          npm ci
+          node node_modules/electron/install.js
+          npm run build
+          GODOT="$(which godot)" xvfb-run -a -s "-screen 0 1600x1000x24" npx vitest run test/headset.test.ts
 
       - name: Build the APK
         run: |
@@ -71,8 +78,3 @@ jobs:
         with:
           name: vr-cad-quest
           path: quest/build/vr-cad.apk
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: VRCADLink-freecad-addon
-          path: laptop/VRCADLink

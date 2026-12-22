@@ -76,7 +76,7 @@ func _init() -> void:
 	right.add_child(_connect)
 	_close.pressed.connect(func() -> void: close_pressed.emit())
 	right.add_child(_close)
-	say("On the laptop, open FreeCAD and choose Tools, Connect headset. Then enter its code here.")
+	say("On the laptop, open VR CAD and press Connect headset. Then enter its code here.")
 	_edit(false)
 
 
@@ -125,9 +125,9 @@ func _on_connect() -> void:
 	if _linked:
 		disconnect_pressed.emit()
 	elif not address.is_valid_ip_address():
-		say("Choose your laptop, or type the address FreeCAD shows.")
+		say("Choose your laptop, or type the address the laptop shows.")
 	elif code.length() != 6:
-		say("Enter the 6 digit code FreeCAD shows.")
+		say("Enter the 6 digit code the laptop shows.")
 	else:
 		say("Connecting...")
 		connect_pressed.emit(address, _port, code)

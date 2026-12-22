@@ -1,6 +1,6 @@
 class_name LaptopScreen
 extends Panel3D
-## The live FreeCAD window. Pointing at it works like a mouse.
+## The live VR CAD window of the laptop. Pointing at it works like a mouse.
 
 signal input(message: Dictionary)
 

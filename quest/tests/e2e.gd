@@ -1,8 +1,9 @@
 extends SceneTree
-## The whole headset app against a real FreeCAD, with simulated hands.
-## Started by laptop/tests/test_app.py, which runs FreeCAD first.
+## The whole headset app against the real laptop app, with simulated hands.
+## Started by test/headset.test.ts, which runs the laptop app first.
 
 const APART := Vector3(0, -5, 0)
+const NAME_FIELD := 142.0  # where Properties shows the name, in pixels from the top
 
 var app: Node3D
 var failures := 0
@@ -60,12 +61,27 @@ func button_at(panel: UiPanel, button: Control) -> Vector3:
 			(middle.x / pixels.x - 0.5) * panel.size.x, (0.5 - middle.y / pixels.y) * panel.size.y, 0)
 
 
-
 func top_of(id: String) -> float:
 	var top := -INF
 	for point in app.model.parts[id].data.points:
 		top = maxf(top, point.z)
 	return top
+
+
+func face_count() -> int:
+	return app.model.parts["body"].data.face_start.size() - 1
+
+
+func on_body(millimetres: Vector3) -> Vector3:
+	return app.model.parts["body"].global_transform * millimetres
+
+
+## A point on the laptop's window in its pixels; a negative x counts from the right.
+func on_screen(pixel: Vector2) -> Vector3:
+	var pixels: Vector2 = app.screen._texture.get_size()
+	var x := pixel.x + (pixels.x if pixel.x < 0 else 0.0)
+	return app.screen.global_transform * Vector3(
+			(x / pixels.x - 0.5) * app.screen.size.x, (0.5 - pixel.y / pixels.y) * app.screen.size.y, 0)
 
 
 func _initialize() -> void:
@@ -96,14 +112,14 @@ func _run() -> void:
 	check(app.menu_ui.code == "123456", "the code can be typed with a pointer")
 	await shot("1-connect")
 	await click(right, button_at(app.menu, app.menu_ui._connect))
-	if not await until(func() -> bool: return app.link.is_paired, "connects to FreeCAD"):
+	if not await until(func() -> bool: return app.link.is_paired, "connects to the laptop"):
 		return
-	await until(func() -> bool: return app.model.parts.has("Pad"), "the model arrives")
+	await until(func() -> bool: return app.model.parts.has("body"), "the model arrives")
 	await until(func() -> bool: return app.screen._texture != null, "the laptop screen arrives")
 	check(not app.menu.visible, "the menu closes")
 	await wait(1.0)
 	var box: AABB = app.model.bounds()
-	check(box.size.is_equal_approx(Vector3(0.06, 0.01, 0.04)), "real size in metres, Y up: %s" % box.size)
+	check(box.size.is_equal_approx(Vector3(0.06, 0.02, 0.04)), "real size in metres, Y up: %s" % box.size)
 
 	# The toolbar shows only when the wearer looks at the back of the forearm.
 	check(not app.toolbar.visible, "no toolbar while the arm hangs down")
@@ -116,48 +132,55 @@ func _run() -> void:
 	await until(func() -> bool: return app.toolbar.visible, "toolbar on the back of the forearm")
 
 	# Pick the front face on the 3D model.
-	var pad: Node3D = app.model.parts["Pad"]
-	await click(right, pad.global_transform * Vector3(10, 0, 5))
-	await until(func() -> bool: return app._selection.size() == 1, "picking on the model selects in FreeCAD")
+	var ui: ToolbarUi = app.toolbar_ui
+	await click(right, on_body(Vector3(5, -20, 4)))
+	await until(func() -> bool: return app._selection.size() == 1, "picking on the model selects on the laptop")
 	check(app._selection[0].parts[0].begins_with("Face"), "a face: %s" % str(app._selection[0].parts))
+	check(ui._feature.get("label") == "Base", "the feature that made the face is selected")
 	await shot("2-workspace")
 
-	# Make it higher with the + on the forearm.
-	var ui: ToolbarUi = app.toolbar_ui
-	check(ui._current().get("name") == "Length", "the toolbar offers the pad's length")
+	# Make it thicker with the + on the forearm.
+	check(ui._current().get("name") == "Distance", "the toolbar offers its thickness")
 	await click(right, button_at(app.toolbar, ui._dimension_buttons[2]))
-	await until(func() -> bool: return is_equal_approx(top_of("Pad"), 11.0), "+ on the forearm makes the pad 11 mm")
+	await until(func() -> bool: return is_equal_approx(top_of("body"), 21.0), "+ on the forearm makes the plate 9 mm")
 
-	# Round an edge: pick it in 3D, tap Fillet, press OK on the laptop screen.
-	pad = app.model.parts["Pad"]
-	await click(right, pad.global_transform * Vector3(30, 0, 11))
+	# Round an edge: pick it in 3D, then tap Fillet.
+	await click(right, on_body(Vector3(5, -20, 9)))
 	await until(func() -> bool:
 		return app._selection.size() == 1 and app._selection[0].parts[0].begins_with("Edge"), "an edge can be picked")
 	for tab: Button in ui._tabs.find_children("", "Button", true, false):
 		if tab.text == "Modify":
 			await click(right, button_at(app.toolbar, tab))
-	await until(func() -> bool: return ui._buttons["PartDesign_Fillet"][0].is_visible_in_tree(), "the Modify tab opens")
+	await until(func() -> bool: return ui._buttons["fillet"][0].is_visible_in_tree(), "the Modify tab opens")
 	await shot("3-toolbar")
-	await click(right, button_at(app.toolbar, ui._buttons["PartDesign_Fillet"][0]))
-	await wait(2.0)
+	var faces := face_count()
+	await click(right, button_at(app.toolbar, ui._buttons["fillet"][0]))
+	await until(func() -> bool: return face_count() > faces, "Fillet rounds the picked edge")
+	check(ui._feature.get("label") == "Fillet 6", "the new fillet is selected: %s" % ui._feature.get("label"))
+	await wait(0.5)
 	left.tracked = false
 	await shot("4-fillet")
-	var ok := Vector2(974.0 / 1280.0, 315.0 / 800.0)
-	var size: Vector2 = app.screen.size
-	await click(right, app.screen.global_transform * Vector3((ok.x - 0.5) * size.x, (0.5 - ok.y) * size.y, 0))
-	await until(func() -> bool: return app.model.parts.has("Fillet") and not app.model.parts.has("Pad"),
-			"OK on the laptop screen finishes the fillet")
+
+	# Use the laptop's own window: rename the fillet in its Properties.
+	await click(right, on_screen(Vector2(-90, NAME_FIELD)))
+	await until(func() -> bool: return app.keyboard.visible, "a text field on the laptop brings up the keyboard")
+	app.link.send({"t": "key", "key": "End"})
+	app.link.send({"t": "key", "text": "x"})
+	app.link.send({"t": "key", "key": "Enter"})
+	await until(func() -> bool: return ui._feature.get("label") == "Fillet 6x", "typing reaches the laptop")
+	await until(func() -> bool: return not app.keyboard.visible, "the keyboard goes away")
+	app.link.send({"t": "command", "name": "undo"})
 
 	# A bare fingertip works on the forearm too.
 	left.tracked = true
 	await wait(0.3)
-	var undo: Vector3 = button_at(app.toolbar, ui._buttons["Std_Undo"][0])
+	var undo: Vector3 = button_at(app.toolbar, ui._buttons["undo"][0])
 	var out: Vector3 = app.toolbar.global_basis.z.normalized()
 	for depth: float in [0.05, 0.02, -0.003, 0.02, 0.1]:
 		right.fingertip = undo + out * depth
 		await wait(0.12)
 	right.fingertip = Vector3.INF
-	await until(func() -> bool: return app.model.parts.has("Pad"), "a fingertip on Undo takes the fillet back")
+	await until(func() -> bool: return face_count() == faces, "a fingertip on Undo takes the fillet back")
 
 	# Grip moves the model.
 	left.tracked = false
