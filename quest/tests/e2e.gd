@@ -3,7 +3,7 @@ extends SceneTree
 ## Started by test/headset.test.ts, which runs the laptop app first.
 
 const APART := Vector3(0, -5, 0)
-const NAME_FIELD := 142.0  # where Properties shows the name, in pixels from the top
+const NAME_FIELD := Vector2(-85, 20)  # the document's name, in the top right corner
 
 var app: Node3D
 var failures := 0
@@ -161,13 +161,13 @@ func _run() -> void:
 	left.tracked = false
 	await shot("4-fillet")
 
-	# Use the laptop's own window: rename the fillet in its Properties.
-	await click(right, on_screen(Vector2(-90, NAME_FIELD)))
+	# Use the laptop's own window: rename the document.
+	await click(right, on_screen(NAME_FIELD))
 	await until(func() -> bool: return app.keyboard.visible, "a text field on the laptop brings up the keyboard")
 	app.link.send({"t": "key", "key": "End"})
 	app.link.send({"t": "key", "text": "x"})
 	app.link.send({"t": "key", "key": "Enter"})
-	await until(func() -> bool: return ui._feature.get("label") == "Fillet 6x", "typing reaches the laptop")
+	await until(func() -> bool: return app.model.parts["body"].data.label == "Bracketx", "typing reaches the laptop")
 	await until(func() -> bool: return not app.keyboard.visible, "the keyboard goes away")
 	app.link.send({"t": "command", "name": "undo"})
 
