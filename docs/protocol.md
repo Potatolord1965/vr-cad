@@ -1,4 +1,4 @@
-# Protocol, version 1
+# Protocol, version 2
 
 TCP port 47810, started by the headset. Little endian. Each message is `u32 length`, `u8 kind`, payload; `length` counts the kind and the payload.
 
@@ -16,8 +16,9 @@ TCP port 47810, started by the headset. Little endian. Each message is `u32 leng
 
 | To headset | |
 |---|---|
-| `toolbar {groups, fixed}` | Commands with label, tip and PNG icon |
-| `state {document, selection, feature, enabled, typing}` | On every change. `feature` has the dimensions of the selection |
+| `toolbar {groups, fixed}` | Commands with label, tip and PNG icon. Groups with `sketch` replace the others while a sketch is open |
+| `state {document, selection, feature, enabled, typing, sketching, active, hint}` | On every change. `feature` has the dimensions of the selection. `active` is the drawing tool in use |
+| `sketch {id, matrix, extent, curves, dots, labels}` | The open sketch as it should look; `id` is null when none is open. `matrix` places it in the body, `extent` is half the board's side, and coordinates are millimetres on it |
 | `remove {id}`, `scene_done`, `error {text}` | |
 
 | To laptop | |
@@ -28,3 +29,4 @@ TCP port 47810, started by the headset. Little endian. Each message is `u32 leng
 | `command {name}` | Only commands on the toolbar |
 | `select {id, part, add}` | |
 | `dimension {id, prop, value}` | |
+| `sketch {action, x, y, reach}` | `move`, `down`, `up`, `leave` on the open sketch, in its millimetres. `reach` is how close counts as touching |

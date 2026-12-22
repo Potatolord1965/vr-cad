@@ -1,6 +1,7 @@
 // Every command, once. The window's toolbar and the one on the forearm are
 // both made from this list.
 import type { FeatureType, Profile } from "../model/types";
+import type { ConstraintCommand, Tool } from "../sketch/editor";
 
 const urls = import.meta.glob<string>("../icons/*.svg", { query: "?url", import: "default", eager: true });
 
@@ -20,6 +21,7 @@ const shapes = (op?: "cut"): Command[] => {
   const [prefix, does] = op ? ["cut", "Cut"] : ["add", "Add"];
   const where = "on the picked flat face";
   return [
+    command(`${prefix}-sketch`, "Draw", `Draw a shape to ${does.toLowerCase()} ${where}`, "Sketcher_NewSketch", { type: "extrude", op, shape: "sketch" }),
     command(`${prefix}-rect`, "Box", `${does} a box ${where}`, "Sketcher_CreateRectangle", { type: "extrude", op, shape: "rect" }),
     command(`${prefix}-circle`, op ? "Hole" : "Cylinder", `${does} a ${op ? "round hole" : "cylinder"} ${where}`, "Sketcher_CreateCircle", { type: "extrude", op, shape: "circle" }),
     command(`${prefix}-polygon`, "Hexagon", `${does} a hexagon ${where}`, "Sketcher_CreateHexagon", { type: "extrude", op, shape: "polygon" }),
@@ -28,7 +30,18 @@ const shapes = (op?: "cut"): Command[] => {
   ];
 };
 
-export const GROUPS: { title: string; commands: Command[] }[] = [
+const tool = (name: Tool, label: string, tip: string, icon: string) => command(`tool-${name}`, label, tip, icon);
+const rule = (name: ConstraintCommand, label: string, tip: string, icon: string) =>
+  command(`rule-${name}`, label, tip, `Constraint_${icon}`);
+
+export interface Group {
+  title: string;
+  /** Shown while a sketch is open, instead of the others. */
+  sketch?: boolean;
+  commands: Command[];
+}
+
+export const GROUPS: Group[] = [
   { title: "Add", commands: shapes() },
   { title: "Cut", commands: shapes("cut") },
   {
@@ -37,6 +50,7 @@ export const GROUPS: { title: string; commands: Command[] }[] = [
       command("fillet", "Fillet", "Round the picked edges", "PartDesign_Fillet", { type: "fillet" }),
       command("chamfer", "Chamfer", "Bevel the picked edges", "PartDesign_Chamfer", { type: "chamfer" }),
       command("shell", "Shell", "Hollow the body, open at the picked face", "PartDesign_Thickness", { type: "shell" }),
+      command("edit-sketch", "Edit sketch", "Change the drawn shape of the selected feature", "Sketcher_EditSketch"),
       command("suppress", "Suppress", "Turn the selected feature off or on", "feature_suppressed"),
       command("delete", "Delete", "Delete the selected feature", "edit-delete"),
     ],
@@ -58,6 +72,37 @@ export const GROUPS: { title: string; commands: Command[] }[] = [
       command("view-top", "Top", "Look from the top", "view-top"),
       command("view-front", "Front", "Look from the front", "view-front"),
       command("view-right", "Right", "Look from the right", "view-right"),
+    ],
+  },
+  {
+    title: "Draw",
+    sketch: true,
+    commands: [
+      command("sketch-finish", "Finish", "Close the sketch and build the shape (Enter)", "Sketcher_LeaveSketch"),
+      tool("pen", "Pen", "Draw freehand. Strokes turn into lines, arcs and circles", "edit-edit"),
+      tool("line", "Line", "Draw lines end to end", "Sketcher_CreatePolyline"),
+      tool("arc", "Arc", "Draw an arc through three spots", "Sketcher_Create3PointArc"),
+      tool("circle", "Circle", "Draw a circle", "Sketcher_CreateCircle"),
+      tool("rect", "Box", "Draw a rectangle", "Sketcher_CreateRectangle"),
+      tool("select", "Select", "Select and drag (Esc)", "edit-select-all"),
+      command("sketch-delete", "Delete", "Delete what is selected", "edit-delete"),
+      command("sketch-construction", "Guide", "Turn the selected lines into guides that are not part of the shape, or back", "Sketcher_ToggleConstruction"),
+      command("sketch-face", "Face it", "Look straight at the sketch", "view-front"),
+    ],
+  },
+  {
+    title: "Constrain",
+    sketch: true,
+    commands: [
+      rule("dimension", "Size", "Give the selected lines, circle or points a size", "Dimension"),
+      rule("horizontal", "Level", "Make the selected lines horizontal", "Horizontal"),
+      rule("vertical", "Upright", "Make the selected lines vertical", "Vertical"),
+      rule("parallel", "Parallel", "Make the selected lines parallel", "Parallel"),
+      rule("perpendicular", "Square", "Put the selected lines at a right angle", "Perpendicular"),
+      rule("equal", "Equal", "Make the selected lines or circles the same size", "EqualLength"),
+      rule("tangent", "Tangent", "Let an arc or circle touch a line or another arc smoothly", "Tangent"),
+      rule("join", "Join", "Join two points, or put a point on a line", "PointOnPoint"),
+      rule("fix", "Fix", "Hold the selected points in place, or let go of them", "Lock"),
     ],
   },
 ];
@@ -85,7 +130,7 @@ export async function headsetToolbar() {
     name, label, tip, icon: await pngOf(icon),
   })));
   return {
-    groups: await Promise.all(GROUPS.map(async (g) => ({ title: g.title, commands: await plain(g.commands) }))),
+    groups: await Promise.all(GROUPS.map(async (g) => ({ title: g.title, sketch: !!g.sketch, commands: await plain(g.commands) }))),
     fixed: await plain(FIXED),
   };
 }

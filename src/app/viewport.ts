@@ -3,12 +3,17 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import type { Frame } from "../kernel/build";
 import type { MeshData, Piece } from "../kernel/mesh";
+import type { SketchView } from "../sketch/editor";
+import type { Vec2 } from "../sketch/geometry";
+import { SketchBoard } from "./sketch-view";
 
 export interface Pick { kind: "face" | "edge"; index: number }
 export interface PickSet { faces: Set<number>; edges: Set<number> }
 
 const EDGE_REACH = 7; // pixels
+const SKETCH_REACH = 10;
 const CLICK_SLACK = 5; // pixels a click may move before it is a drag
 const SELECTED = 0x2fbf5b;
 const HOVER = 0xffd84d;
@@ -38,13 +43,18 @@ export class Viewport {
   private selected: PickSet = { faces: new Set(), edges: new Set() };
   private hover: Pick | null = null;
   private drawing = false;
+  private board = new SketchBoard();
+  /** The open sketch, and where the camera was before it opened. */
+  private sketch: { frame: Frame; extent: number; camera: THREE.Vector3; target: THREE.Vector3 } | null = null;
 
   onPick: (pick: Pick | null, add: boolean) => void = () => {};
+  /** The pointer on the open sketch, in its coordinates; `reach` is what counts as close. */
+  onSketch: (action: "move" | "down" | "up" | "leave", at: Vec2, reach: number) => void = () => {};
 
   constructor(private container: HTMLElement) {
     const canvas = this.renderer.domElement;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    container.appendChild(canvas);
+    container.append(canvas, this.board.labels);
     this.scene.background = new THREE.Color(0x1d2127);
     this.camera.position.set(0.12, 0.1, 0.14);
     this.controls = new OrbitControls(this.camera, canvas);
@@ -76,31 +86,116 @@ export class Viewport {
 
   private listen(canvas: HTMLElement): void {
     let down: { x: number; y: number } | null = null;
+    canvas.addEventListener("pointerdown", (e) => {
+      if (this.sketch && e.button === 0) {
+        canvas.setPointerCapture(e.pointerId);
+        this.sketchEvent("down", e);
+      }
+    });
     canvas.addEventListener("pointerdown", (e) => { down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; });
     canvas.addEventListener("pointerup", (e) => {
+      if (this.sketch) {
+        if (e.button === 0) this.sketchEvent("up", e);
+        return;
+      }
       if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < CLICK_SLACK) {
         this.onPick(this.pickAt(e.clientX, e.clientY), e.shiftKey || e.ctrlKey || e.metaKey);
       }
       down = null;
     });
     canvas.addEventListener("pointermove", (e) => {
+      if (this.sketch) {
+        // A fast pen makes several moves between two pictures.
+        if (e.buttons & 1) for (const step of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) this.sketchEvent("move", step);
+        if (!(e.buttons & ~1)) this.sketchEvent("move", e);
+        return;
+      }
       if (!e.buttons) this.setHover(this.pickAt(e.clientX, e.clientY));
     });
-    canvas.addEventListener("pointerleave", () => this.setHover(null));
+    canvas.addEventListener("pointerleave", () => {
+      if (this.sketch) this.onSketch("leave", [0, 0], 1);
+      else this.setHover(null);
+    });
   }
 
-  /** The edge close to the pointer, or else the face under it. */
-  private pickAt(clientX: number, clientY: number): Pick | null {
-    if (!this.mesh) return null;
+  private sketchEvent(action: "move" | "down" | "up", e: { clientX: number; clientY: number }): void {
+    this.aim(e.clientX, e.clientY);
+    const hit = this.board.hit(this.raycaster.ray);
+    if (!hit) return;
+    const pixel = this.pixelAt(hit.world.distanceTo(this.camera.position));
+    this.onSketch(action, hit.at, (pixel * SKETCH_REACH) / this.model.scale.x);
+  }
+
+  private aim(clientX: number, clientY: number): void {
     const box = this.renderer.domElement.getBoundingClientRect();
     this.camera.updateMatrixWorld();
     this.raycaster.setFromCamera(new THREE.Vector2(
       ((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2,
     ), this.camera);
+  }
+
+  /** The size of a pixel at a distance from the camera. */
+  private pixelAt(distance: number): number {
+    return (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / this.container.clientHeight;
+  }
+
+  /** Opens a sketch on the board, or moves the board of the one that is open. */
+  openSketch(frame: Frame, extent: number): void {
+    const opened = !this.sketch;
+    if (!this.sketch) {
+      this.sketch = { frame, extent, camera: this.camera.position.clone(), target: this.controls.target.clone() };
+      this.model.add(this.board.node);
+      this.controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
+    }
+    Object.assign(this.sketch, { frame, extent });
+    this.setHover(null);
+    this.setSelection({ faces: new Set(), edges: new Set() });
+    this.board.place(frame, extent);
+    if (opened) this.faceSketch();
+    this.draw();
+  }
+
+  drawSketch(view: SketchView): void {
+    if (this.sketch) this.board.show(view);
+    this.draw();
+  }
+
+  closeSketch(): void {
+    if (!this.sketch) return;
+    this.camera.position.copy(this.sketch.camera);
+    this.controls.target.copy(this.sketch.target);
+    this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    this.sketch = null;
+    this.board.clear();
+    this.board.node.removeFromParent();
+    this.draw();
+  }
+
+  /** Looks straight at the open sketch with its Y axis up. */
+  faceSketch(): void {
+    if (!this.sketch) return;
+    const { frame, extent } = this.sketch;
+    this.model.updateMatrixWorld(true);
+    const turn = (v: readonly number[]) => new THREE.Vector3(...v).transformDirection(this.model.matrixWorld);
+    const away = turn(frame.z);
+    // Straight from above or below, a hair's breadth decides which way is up.
+    if (Math.abs(away.y) > 0.999) away.addScaledVector(turn(frame.y), away.y > 0 ? -1e-4 : 1e-4);
+    const size = extent * this.model.scale.x;
+    this.controls.target.set(...frame.origin).applyMatrix4(this.model.matrixWorld);
+    this.camera.position.copy(this.controls.target).addScaledVector(away, size * 2.7);
+    this.camera.near = size / 50;
+    this.camera.far = size * 100;
+    this.camera.updateProjectionMatrix();
+    this.draw();
+  }
+
+  /** The edge close to the pointer, or else the face under it. */
+  private pickAt(clientX: number, clientY: number): Pick | null {
+    if (!this.mesh) return null;
+    this.aim(clientX, clientY);
     const [face] = this.raycaster.intersectObject(this.body, false);
     const distance = face?.distance ?? this.camera.position.distanceTo(this.controls.target);
-    const pixel = (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / box.height;
-    const reach = pixel * EDGE_REACH;
+    const reach = this.pixelAt(distance) * EDGE_REACH;
     this.raycaster.params.Line.threshold = reach;
     let edge: { index: number; gap: number } | null = null;
     for (const hit of this.raycaster.intersectObject(this.edges, false)) {
@@ -195,6 +290,7 @@ export class Viewport {
 
   /** Shows the whole model. */
   fit(): void {
+    if (this.sketch) return this.faceSketch();
     if (!this.bounds) return;
     this.model.updateMatrixWorld(true);
     const box = this.bounds.clone().applyMatrix4(this.model.matrixWorld);
@@ -231,6 +327,7 @@ export class Viewport {
       this.drawing = false;
       this.controls.update(); // draws again through "change" while it glides
       this.renderer.render(this.scene, this.camera);
+      if (this.sketch) this.board.placeLabels(this.camera, this.container.clientWidth, this.container.clientHeight);
     });
   }
 }

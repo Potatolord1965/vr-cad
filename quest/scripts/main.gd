@@ -7,6 +7,9 @@ const SCREEN_SPOT := Transform3D(Basis(Vector3.UP, 0.45), Vector3(-0.72, -0.05, 
 const MODEL_SPOT := Vector3(0.5, -0.3, -0.85)
 const MENU_SPOT := Transform3D(Basis.IDENTITY, Vector3(0, -0.05, -0.8))
 const MODEL_SIZE := 0.45  # metres, the longest side after "Fit"
+## Where a sketch opens, and half its size there.
+const BOARD_SPOT := Vector3(0.34, -0.1, -0.72)
+const BOARD_REACH := 0.27
 const TOOLBAR_WIDTH := 0.27
 ## Cosine of the angle at which the toolbar appears and disappears.
 const LOOK_ON := 0.55
@@ -36,6 +39,8 @@ var _model_mover := Mover.new(model)
 var _screen_mover := Mover.new(screen)
 var _gripping := {}  # Hand -> Mover
 var _selection := []
+## Where the model was before a sketch opened.
+var _before_sketch := Transform3D.IDENTITY
 var _settings := ConfigFile.new()
 
 
@@ -60,7 +65,7 @@ func _ready() -> void:
 		origin.add_child(hand)
 		var pointer := Pointer.new(hand)
 		pointer.model = model
-		pointer.panels = [toolbar, menu, keyboard, screen]
+		pointer.panels = [toolbar, menu, keyboard, screen, model.board]
 		pointer.picked.connect(_on_picked)
 		pointers.append(pointer)
 		add_child(pointer)
@@ -72,7 +77,10 @@ func _ready() -> void:
 	link.frame.connect(screen.show_frame)
 	link.mesh.connect(model.show_part)
 	screen.input.connect(link.send)
+	model.board.input.connect(link.send)
 	toolbar_ui.command.connect(func(command: String) -> void:
+		if command == "sketch-face":
+			face_board()
 		link.send({"t": "command", "name": command}))
 	toolbar_ui.dimension.connect(func(id: String, prop: String, value: float) -> void:
 		link.send({"t": "dimension", "id": id, "prop": prop, "value": value}))
@@ -189,6 +197,9 @@ func place_around(head: Transform3D) -> void:
 
 ## Scales the model to a comfortable size at its spot beside the screen.
 func fit_model() -> void:
+	if model.board.is_open:
+		face_board()
+		return
 	var forward := -camera.global_basis.z
 	var turn := Basis(Vector3.UP, atan2(-forward.x, -forward.z))
 	var box := model.bounds()
@@ -198,6 +209,41 @@ func fit_model() -> void:
 	model.global_position = (
 			Transform3D(turn, camera.global_position) * MODEL_SPOT
 			- model.global_basis * box.get_center())
+
+
+## Turns the model so that the open sketch faces the wearer like a drawing board.
+func face_board() -> void:
+	if not model.board.is_open:
+		return
+	var forward := -camera.global_basis.z
+	var turn := Basis(Vector3.UP, atan2(-forward.x, -forward.z))
+	var spot := Transform3D(turn, camera.global_position) * BOARD_SPOT
+	var wanted := Transform3D(
+			Basis.looking_at(spot - camera.global_position)
+					.scaled(Vector3.ONE * BOARD_REACH / model.board.extent()), spot)
+	var in_model := model.global_transform.affine_inverse() * model.board.global_transform
+	model.global_transform = wanted * in_model.affine_inverse()
+
+
+func _show_sketch(data: Dictionary) -> void:
+	var was_open := model.board.is_open
+	if data.id == null:
+		if was_open:
+			_close_sketch()
+		return
+	model.board.open(data)
+	if not was_open:
+		_before_sketch = model.global_transform
+		face_board()
+		for pointer in pointers:
+			pointer.model = null  # hands draw now and pick nothing
+
+
+func _close_sketch() -> void:
+	model.board.close()
+	model.global_transform = _before_sketch
+	for pointer in pointers:
+		pointer.model = model
 
 
 func _process(delta: float) -> void:
@@ -262,6 +308,8 @@ func _show_marks() -> void:
 
 
 func _on_picked(hit: Dictionary, add: bool) -> void:
+	if model.board.is_open:
+		return
 	link.send({
 		"t": "select", "id": hit.get("id", ""), "part": hit.get("part", ""), "add": add,
 	})
@@ -278,6 +326,8 @@ func _on_connected(laptop: String) -> void:
 
 
 func _on_disconnected(reason: String) -> void:
+	if model.board.is_open:
+		_close_sketch()
 	menu_ui.set_linked("")
 	menu_ui.say(reason)
 	menu.show()
@@ -292,7 +342,11 @@ func _on_message(data: Dictionary) -> void:
 			_selection = data.selection
 			toolbar_ui.set_enabled(data.enabled)
 			toolbar_ui.set_feature(data.feature if data.feature else {})
+			toolbar_ui.set_sketching(data.sketching, data.active if data.active else "")
+			model.board.set_hint(data.hint)
 			keyboard.visible = data.typing
+		"sketch":
+			_show_sketch(data)
 		"remove":
 			model.remove(data.id)
 		"scene_done":

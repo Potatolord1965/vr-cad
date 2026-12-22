@@ -19,6 +19,7 @@ func _initialize() -> void:
 	_forearm()
 	_mover()
 	_panel()
+	_board()
 	check(Protocol.proof("123456", "abc") == "f6ced6f4883ffc0981a6b9945819f680102b43097ad8ef7a0df9bde06fb3d2e4", "same proof as the laptop")
 	print("unit tests: %s" % ("ok" if failures == 0 else "%d failed" % failures))
 	quit(1 if failures else 0)
@@ -82,6 +83,45 @@ func _mover() -> void:
 	mover.update([a])
 	check(near(node.global_position, Vector3(0.3, 1, -1)), "one hand moves the model")
 	for thing: Node in [a, b, node]:
+		thing.free()
+
+
+## A sketch on top of a 60 mm body, shown ten times as large.
+func _board() -> void:
+	var model := CadModel.new()
+	root.add_child(model)
+	model.scale = Vector3.ONE * 10.0
+	model.board.open({
+		"extent": 40.0, "curves": [{"points": [0.0, 0.0, 10.0, 0.0], "color": "#ffffff", "width": 2.0}],
+		"dots": [{"x": 1.0, "y": 2.0, "color": "#ffffff"}], "labels": [{"x": 0.0, "y": 0.0, "text": "5", "color": "#ffffff"}],
+		"matrix": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 8.0, 0.0, 0.0, 0.0, 1.0],
+	})
+	var sent := []
+	model.board.input.connect(sent.append)
+	var hand := Hand.new(false, model)
+	hand.tracked = true
+	var pointer := Pointer.new(hand)
+	pointer.panels = [model.board]
+	root.add_child(hand)
+	root.add_child(pointer)
+	# CAD x 20, y 10, z 8 is 0.2, 0.08, -0.1 in the room.
+	hand.aim = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.FORWARD), Vector3(0.2, 0.58, -0.1))
+	hand.trigger = true
+	pointer.update(0.01)
+	check(sent.size() == 2 and sent[1].action == "down", "a ray presses on the sketch: %s" % [sent])
+	check(is_equal_approx(sent[1].x, 20.0) and is_equal_approx(sent[1].y, 10.0), "in the sketch's millimetres")
+	check(is_equal_approx(sent[1].reach, 1.1), "reach shrinks as the model grows: %s" % sent[1].reach)
+	hand.trigger = false
+	pointer.update(0.01)
+	check(sent[-1].action == "up", "letting go ends the stroke")
+	# A finger draws while it touches. 2 cm above the board it does not.
+	sent.clear()
+	for height: float in [0.05, 0.02, -0.002, 0.03]:
+		hand.fingertip = Vector3(0.1, 0.08 + height, 0.0)
+		pointer.update(0.01)
+	var actions := sent.map(func(message: Dictionary) -> String: return message.action)
+	check(actions.count("down") == 1 and actions[-1] == "up", "a fingertip draws: %s" % [actions])
+	for thing: Node in [pointer, hand, model]:
 		thing.free()
 
 

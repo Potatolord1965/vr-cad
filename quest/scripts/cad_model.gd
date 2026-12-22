@@ -14,6 +14,8 @@ class Part extends Node3D:
 
 
 var parts := {}
+## The open sketch, which lies in the model.
+var board := SketchBoard.new()
 var _axes := Node3D.new()
 var _edge_material := ShaderMaterial.new()
 var _marks := {}  # what is highlighted: [id, part, colour] -> node
@@ -22,6 +24,7 @@ var _marks := {}  # what is highlighted: [id, part, colour] -> node
 func _init() -> void:
 	_axes.basis = Basis(Vector3.RIGHT, -PI / 2.0).scaled(Vector3.ONE * MILLIMETRE)
 	add_child(_axes)
+	_axes.add_child(board)
 	var shader := Shader.new()
 	# Edges lie exactly on faces, so draw them a touch closer to the eye.
 	shader.code = """

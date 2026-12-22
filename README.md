@@ -25,11 +25,21 @@ quest/             Native Quest app (Godot 4.8, OpenXR)
 
 Pick a flat face, then a shape under **Add** or **Cut**. Pick edges, then **Fillet** or **Chamfer**. Every number can be changed later, and can be a formula of the named parameters.
 
+**Draw your own shapes**
+
+1. Pick a flat face, or nothing for the ground plane, and press **Draw** under **Add** or **Cut**.
+2. Draw with the **Pen**. Strokes turn into straight lines, arcs and circles. **Line**, **Arc**, **Circle** and **Box** are there for exact shapes.
+3. Click lines or points with **Select**, then use **Constrain**: **Size** sets a length, angle or diameter, the others make lines level, parallel, equal and so on. Drag to see what can still move. Green means that everything is defined.
+4. **Finish** builds the shape. **Edit sketch** opens it again.
+
+To turn a drawn shape around an axis, add a **Revolve** and set its **Shape** to **Drawn**.
+
 | | Controllers | Bare hands |
 |---|---|---|
 | Click, or pick a face or edge | Trigger | Pinch, or touch a panel |
 | Right click on the laptop screen | B or Y | |
 | Add to the selection | Hold B or Y, then trigger | |
+| Draw on an open sketch | Hold the trigger | Hold a pinch, or draw on it with a fingertip |
 | Scroll the laptop screen | Thumbstick | |
 | Move and turn the model | Grip | Fist |
 | Scale the model | Grip with both hands | Two fists |
@@ -42,7 +52,8 @@ Documents and exports (STEP, STL) go to `Documents/VR CAD`.
 
 ## Limits
 
-- No freehand sketching yet. Shapes are rectangles, circles, polygons and slots.
+- A sketch cannot use the edges of the body yet, only its own lines, the origin and the axes.
+- In a sketch, at most two lines can meet at a point. Turn extra ones into guides.
 - One body per document.
 - One headset at a time, on a network you trust. The code keeps strangers out, but the picture and model are not encrypted.
 - Don't minimize the laptop window while the headset is connected. Covering it is fine.

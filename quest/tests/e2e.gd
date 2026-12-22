@@ -99,6 +99,75 @@ func _initialize() -> void:
 	quit(1 if failures else 0)
 
 
+func on_board(at: Vector2) -> Vector3:
+	return app.model.board.global_transform * Vector3(at.x, at.y, 0)
+
+
+func press(ui: ToolbarUi, hand: Hand, name_: String) -> void:
+	var button: Button = ui._buttons[name_][0]
+	await until(func() -> bool: return button.is_visible_in_tree(), "%s is on the open tab" % name_)
+	await until(func() -> bool: return not button.disabled, "%s can be pressed" % name_)
+	await click(hand, button_at(app.toolbar, button))
+
+
+func open_tab(ui: ToolbarUi, hand: Hand, title: String) -> void:
+	for tab: Button in ui._tabs.find_children("", "Button", true, false):
+		if tab.text == title:
+			await click(hand, button_at(app.toolbar, tab))
+
+
+## Draws a hole freehand on top of the plate and gives it a size.
+func _sketch(ui: ToolbarUi, hand: Hand) -> void:
+	var board: SketchBoard = app.model.board
+	var before: Transform3D = app.model.global_transform
+	var faces := face_count()
+	await click(hand, on_body(Vector3(-22, -10, 9)))
+	await until(func() -> bool: return app._selection.size() == 1, "the top face can be picked")
+	await open_tab(ui, hand, "Cut")
+	await press(ui, hand, "cut-sketch")
+	if not await until(func() -> bool: return board.is_open, "Draw opens a sketch on the picked face"):
+		return
+	check(board.global_basis.z.normalized().dot((app.camera.global_position - board.global_position).normalized()) > 0.99,
+			"the sketch faces the wearer")
+	await until(func() -> bool: return ui._buttons["tool-pen"][0].is_visible_in_tree(), "the toolbar changes to drawing tools")
+
+	# A wobbly circle around -22, 0 with a radius of about 5.
+	var spots: Array[Vector2] = []
+	for i in 49:
+		var turn := TAU * i / 48.0
+		spots.append(Vector2(-22, 0) + Vector2.from_angle(turn) * (5.0 + 0.25 * sin(turn * 3.0)))
+	aim(hand, on_board(spots[0]))
+	await wait(0.1)
+	hand.trigger = true
+	for spot in spots:
+		aim(hand, on_board(spot))
+		await wait(0.02)
+	await shot("5-stroke")
+	hand.trigger = false
+	await until(func() -> bool: return "Press and draw" not in board.hint and board._view.dots.size() >= 2, "the stroke becomes a shape")
+
+	await press(ui, hand, "tool-select")
+	await wait(0.2)
+	await click(hand, on_board(Vector2(-22, 0) + Vector2.from_angle(2.0) * 5.0))
+	await open_tab(ui, hand, "Constrain")
+	await press(ui, hand, "rule-dimension")
+	await until(func() -> bool: return ui._current().get("name") == "Diameter 1", "Size measures the circle")
+	await until(func() -> bool: return app.keyboard.visible, "its size can be typed")
+	app.link.send({"t": "key", "text": "7"})
+	app.link.send({"t": "key", "key": "Enter"})
+	await until(func() -> bool: return is_equal_approx(ui._current().get("value", 0.0), 7.0), "typing sets the size")
+	await click(hand, button_at(app.toolbar, ui._dimension_buttons[2]))
+	await until(func() -> bool:
+		return board._view.labels.any(func(label: Dictionary) -> bool: return label.text == "Ø8"), "+ on the forearm makes it 8 mm")
+	await shot("6-sketch")
+	await open_tab(ui, hand, "Draw")
+	await press(ui, hand, "sketch-finish")
+	await until(func() -> bool: return not board.is_open, "Finish closes the sketch")
+	await until(func() -> bool: return face_count() == faces + 1, "the drawn circle is a hole in the plate: %d" % face_count())
+	check(app.model.global_transform.is_equal_approx(before), "the model is back where it was")
+	await shot("7-hole")
+
+
 func _run() -> void:
 	var right: Hand = app.right
 	var left: Hand = app.left
@@ -182,6 +251,8 @@ func _run() -> void:
 	right.fingertip = Vector3.INF
 	await until(func() -> bool: return face_count() == faces, "a fingertip on Undo takes the fillet back")
 
+	await _sketch(ui, right)
+
 	# Grip moves the model.
 	left.tracked = false
 	aim(right, app.model.global_position + Vector3(0, 1.5, 0))
@@ -193,4 +264,4 @@ func _run() -> void:
 	await wait(0.1)
 	right.grip = false
 	check(app.model.global_position.is_equal_approx(before + Vector3(0, 0.1, 0)), "grip moves the model")
-	await shot("5-after")
+	await shot("8-after")

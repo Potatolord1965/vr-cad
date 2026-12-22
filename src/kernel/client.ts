@@ -11,7 +11,7 @@ export class KernelClient {
     new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
   );
   private running = false;
-  private pending: { doc: CadDocument; quality: "draft" | "fine" } | null = null;
+  private pending: { doc: CadDocument; sketchOf?: string } | null = null;
 
   onResult: (r: RebuildResult) => void = () => {};
   onError: (e: unknown) => void = () => {};
@@ -21,8 +21,9 @@ export class KernelClient {
     return this.api.init();
   }
 
-  request(doc: CadDocument, quality: "draft" | "fine" = "fine"): void {
-    this.pending = { doc, quality };
+  /** With `sketchOf`, builds only what comes before that feature. */
+  request(doc: CadDocument, sketchOf?: string): void {
+    this.pending = { doc, sketchOf };
     if (!this.running) void this.pump();
   }
 
@@ -30,10 +31,10 @@ export class KernelClient {
     this.running = true;
     this.onBusy(true);
     while (this.pending) {
-      const { doc, quality } = this.pending;
+      const { doc, sketchOf } = this.pending;
       this.pending = null;
       try {
-        this.onResult(await this.api.rebuild(doc, quality));
+        this.onResult(await this.api.rebuild(doc, sketchOf));
       } catch (e) {
         this.onError(e);
       }

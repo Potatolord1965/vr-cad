@@ -1,8 +1,10 @@
 // Declarative property-editor schema per feature type.
-import type { Expr, Feature, Profile } from "../model/types";
+import type { Expr, Feature, Profile, SketchRule } from "../model/types";
+import { DIMENSIONS, emptySketch, isDimension } from "../sketch/geometry";
 
 export type Field =
-  | { kind: "expr"; label: string; get: (f: Feature) => Expr; set: (f: Feature, v: Expr) => void }
+  /** `rule` is set for a dimension of a drawn sketch. */
+  | { kind: "expr"; label: string; rule?: number; get: (f: Feature) => Expr; set: (f: Feature, v: Expr) => void }
   | { kind: "select"; label: string; options: [string, string][]; get: (f: Feature) => string; set: (f: Feature, v: string) => void }
   | { kind: "heading"; label: string };
 
@@ -11,6 +13,7 @@ export const PROFILE_DEFAULTS: Record<Profile["kind"], Profile> = {
   circle: { kind: "circle", radius: 10 },
   polygon: { kind: "polygon", sides: 6, radius: 10 },
   slot: { kind: "slot", length: 30, width: 8 },
+  sketch: { kind: "sketch", sketch: emptySketch() },
 };
 
 type WithProfile = Feature & { profile: Profile };
@@ -52,16 +55,35 @@ const EDGES: [string, string][] = [["all", "All edges"], ["vertical", "Vertical 
 function profileFields(p: Profile): Field[] {
   const kind: Field = {
     kind: "select", label: "Shape",
-    options: [["rect", "Rectangle"], ["circle", "Circle"], ["polygon", "Polygon"], ["slot", "Slot"]],
+    options: [["rect", "Rectangle"], ["circle", "Circle"], ["polygon", "Polygon"], ["slot", "Slot"], ["sketch", "Drawn"]],
     get: (f) => (f as WithProfile).profile.kind,
-    set: (f, v) => { (f as WithProfile).profile = structuredClone(PROFILE_DEFAULTS[v as Profile["kind"]]); },
+    set: (f, v) => {
+      (f as WithProfile).profile = structuredClone(PROFILE_DEFAULTS[v as Profile["kind"]]);
+      // A drawn shape turns around the Y axis it is drawn beside.
+      if (v === "sketch" && f.type === "revolve") f.axisOffset = 0;
+    },
   };
   switch (p.kind) {
     case "rect": return [kind, profProp("width", "Width"), profProp("height", "Height"), profProp("cornerRadius", "Corner radius")];
     case "circle": return [kind, profProp("radius", "Radius")];
     case "polygon": return [kind, profProp("sides", "Sides"), profProp("radius", "Radius")];
     case "slot": return [kind, profProp("length", "Length"), profProp("width", "Width")];
+    case "sketch": return [kind, ...p.sketch.rules.filter(isDimension).map(ruleField)];
   }
+}
+
+/** A dimension in a drawn sketch, such as "Length 2". */
+function ruleField({ id, type }: SketchRule, index: number): Field {
+  const rule = (f: Feature) => {
+    const { profile } = f as WithProfile;
+    return profile.kind === "sketch" ? profile.sketch.rules.find((r) => r.id === id) : undefined;
+  };
+  const label = `${DIMENSIONS[type as keyof typeof DIMENSIONS]} ${index + 1}`;
+  return {
+    kind: "expr", label: type === "angle" ? `${label} °` : label, rule: id,
+    get: (f) => rule(f)?.value ?? 0,
+    set: (f, v) => { const r = rule(f); if (r) r.value = v; },
+  };
 }
 
 export function fieldsFor(f: Feature): Field[] {

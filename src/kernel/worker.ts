@@ -4,7 +4,9 @@ import * as Comlink from "comlink";
 import opencascade from "replicad-opencascadejs";
 import wasmUrl from "replicad-opencascadejs/wasm?url";
 import { setOC, type Shape3D } from "replicad";
-import { buildDocument, type FeatureStatus } from "./build";
+import wasmGcsUrl from "@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url";
+import { SketchSolver } from "../sketch/solve";
+import { buildDocument, setSolver, type FeatureStatus, type Frame } from "./build";
 import { meshShape, type MeshData } from "./mesh";
 import type { CadDocument } from "../model/types";
 
@@ -13,6 +15,9 @@ export interface RebuildResult {
   status: FeatureStatus[];
   paramErrors: Record<string, string>;
   scope: Record<string, number>;
+  /** The feature whose sketch is being edited, and where that sketch lies. */
+  sketchOf?: string;
+  frame: Frame | null;
   buildMs: number;
   meshMs: number;
 }
@@ -24,6 +29,7 @@ function init(): Promise<void> {
   ready ??= (async () => {
     const oc = await (opencascade as any)({ locateFile: () => wasmUrl });
     setOC(oc);
+    setSolver(await SketchSolver.load(wasmGcsUrl));
   })();
   return ready;
 }
@@ -35,16 +41,16 @@ const api = {
     return performance.now() - t;
   },
 
-  async rebuild(doc: CadDocument, quality: "draft" | "fine" = "fine"): Promise<RebuildResult> {
+  async rebuild(doc: CadDocument, sketchOf?: string): Promise<RebuildResult> {
     await init();
     lastShape?.delete();
     lastShape = null;
-    const r = buildDocument(doc);
+    const r = buildDocument(doc, sketchOf);
     lastShape = r.shape;
     const t = performance.now();
-    const mesh = meshShape(r.shape, quality, r.owners);
+    const mesh = meshShape(r.shape, "fine", r.owners);
     const result: RebuildResult = {
-      mesh, status: r.status, paramErrors: r.paramErrors, scope: r.scope,
+      mesh, status: r.status, paramErrors: r.paramErrors, scope: r.scope, sketchOf, frame: r.frame,
       buildMs: r.ms, meshMs: performance.now() - t,
     };
     return Comlink.transfer(result, [

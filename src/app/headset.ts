@@ -18,6 +18,7 @@ export class Headset {
   private link = window.desktop?.link;
   private connected = false;
   private lastState = "";
+  private sketchWaiting = false;
   private status: LinkStatus = { on: false, connected: false, code: "", addresses: [] };
 
   constructor(private app: App) {
@@ -76,6 +77,7 @@ export class Headset {
           this.link!.send({ t: "toolbar", ...toolbar });
           this.sendModel();
           this.sendState();
+          this.sendSketch();
         });
         break;
       case "disconnected":
@@ -87,6 +89,13 @@ export class Headset {
       case "select": {
         const [, kind, number] = /^(Face|Edge)(\d+)$/.exec(String(message.part ?? "")) ?? [];
         app.pick(message.id === BODY && kind ? { kind: kind === "Face" ? "face" : "edge", index: Number(number) - 1 } : null, !!message.add);
+        break;
+      }
+      case "sketch": {
+        const { action, x, y, reach } = message;
+        if (action !== "move" && action !== "down" && action !== "up" && action !== "leave") break;
+        if (![x, y, reach].every((v) => typeof v === "number" && Number.isFinite(v)) || !((reach as number) > 0)) break;
+        app.sketchPointer(action, [x as number, y as number], reach as number);
         break;
       }
       case "dimension": {
@@ -107,6 +116,25 @@ export class Headset {
     this.link!.send({ t: "scene_done" });
   }
 
+  /** Sends the open sketch, or that there is none. Many changes at once go as one. */
+  sendSketch(): void {
+    if (!this.connected || this.sketchWaiting) return;
+    this.sketchWaiting = true;
+    setTimeout(() => {
+      this.sketchWaiting = false;
+      const { app } = this;
+      const { sketching, result } = app;
+      if (!sketching) this.link!.send({ t: "sketch", id: null });
+      else if (result?.sketchOf === sketching.id && result.frame) {
+        const { origin: o, x, y, z } = result.frame;
+        this.link!.send({
+          t: "sketch", id: sketching.id, extent: app.sketchExtent(), ...sketching.editor.view(),
+          matrix: [x[0], y[0], z[0], o[0], x[1], y[1], z[1], o[1], x[2], y[2], z[2], o[2], 0, 0, 0, 1],
+        });
+      }
+    }, 8);
+  }
+
   sendState(): void {
     if (!this.connected) return;
     const { app } = this;
@@ -117,9 +145,12 @@ export class Headset {
       t: "state",
       document: app.store.doc.name,
       selection: parts.length ? [{ id: BODY, parts }] : [],
-      feature: f ? { id: f.id, label: f.name, dimensions: dimensionsOf(app.store.doc, f, app.result?.scope ?? {}) } : null,
+      feature: f ? { id: f.id, label: f.name, dimensions: dimensionsOf(app.store.doc, f, app.result?.scope ?? {}, app.sketching?.editor.dimension?.id) } : null,
       enabled: [...COMMANDS.keys()].filter((name) => app.enabled(name)),
       typing: typing(),
+      sketching: !!app.sketching,
+      active: app.activeCommand,
+      hint: app.sketchHint,
     };
     const text = JSON.stringify(state);
     if (text === this.lastState) return;

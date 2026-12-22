@@ -15,6 +15,8 @@ var _tabs := HBoxContainer.new()
 var _pages := Control.new()
 var _buttons := {}  # command name -> Array[Button]
 var _enabled := {}
+var _active := ""
+var _sketching := false
 var _feature := {}
 var _index := 0
 var _step := 1
@@ -82,6 +84,7 @@ func load_catalog(catalog: Dictionary) -> void:
 		tab.toggle_mode = true
 		tab.button_group = group
 		tab.button_pressed = grid.visible
+		tab.set_meta("sketch", entry.get("sketch", false))
 		tab.toggled.connect(func(on: bool) -> void: grid.visible = on)
 		_tabs.add_child(tab)
 	var space := Control.new()
@@ -94,6 +97,33 @@ func load_catalog(catalog: Dictionary) -> void:
 		button.pressed.connect(func() -> void: extra[1].emit())
 		_tabs.add_child(button)
 	set_enabled(_enabled.keys())
+	_show_tabs()
+
+
+## An open sketch has its own tabs. `active` is the command of the tool in use.
+func set_sketching(on: bool, active: String) -> void:
+	if on != _sketching:
+		_sketching = on
+		_show_tabs()
+	if active == _active:
+		return
+	for name_: String in [_active, active]:
+		for button: Button in _buttons.get(name_, []):
+			if name_ == active:
+				button.add_theme_stylebox_override("normal", Look.box(Look.ACCENT))
+			else:
+				button.remove_theme_stylebox_override("normal")
+	_active = active
+
+
+func _show_tabs() -> void:
+	var first := true
+	for tab: Node in _tabs.get_children():
+		if tab.has_meta("sketch"):
+			tab.visible = tab.get_meta("sketch") == _sketching
+			if tab.visible and first:
+				first = false
+				tab.button_pressed = true
 
 
 func _command_button(item: Dictionary, with_text: bool) -> Button:

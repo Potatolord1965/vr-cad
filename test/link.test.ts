@@ -4,7 +4,7 @@ import { connect, type Socket } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LinkServer, proof } from "../desktop/server";
 import { emptyMesh } from "../src/kernel/mesh";
-import { DISCOVERY_QUERY, packJson, packMesh, ProtocolError, Reader, type Message } from "../src/link/protocol";
+import { DISCOVERY_QUERY, packJson, packMesh, ProtocolError, Reader, VERSION, type Message } from "../src/link/protocol";
 
 let server: LinkServer;
 let events: string[];
@@ -43,7 +43,7 @@ function headset() {
     await expect.poll(() => got.some((m) => m.t === t)).toBe(true);
     return got.splice(got.findIndex((m) => m.t === t), 1)[0];
   };
-  const pair = async (code = server.code, version = 1) => {
+  const pair = async (code = server.code, version = VERSION) => {
     const { nonce } = await next("hello");
     socket.write(packJson({ t: "auth", version, proof: proof(code, String(nonce)) }));
   };
@@ -77,7 +77,7 @@ describe("headset link", () => {
 
   it("refuses other versions", async () => {
     const old = headset();
-    await old.pair(server.code, 2);
+    await old.pair(server.code, VERSION - 1);
     expect((await old.next("refused")).reason).toBe("version");
     await old.closed;
   });
