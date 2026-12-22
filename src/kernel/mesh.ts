@@ -1,6 +1,6 @@
 import type { Shape3D } from "replicad";
 import type { GeoRef } from "../model/types";
-import { refOfEdge, refOfFace, surfaceKey } from "./refs";
+import { boundsOf, refOfEdge, refOfFace, surfaceKey } from "./refs";
 
 /** One face or edge of the body. Its place in the list is its number. */
 export interface Piece {
@@ -39,7 +39,7 @@ export function meshShape(
   const tol = quality === "fine" ? { tolerance: 0.05, angularTolerance: 0.2 } : { tolerance: 0.2, angularTolerance: 0.5 };
   const m = shape.mesh(tol);
   const e = shape.meshEdges(tol);
-  const bb = shape.boundingBox.bounds;
+  const bounds = boundsOf(shape);
 
   const shapeEdges = shape.edges;
   const edgeById = new Map(shapeEdges.map((edge) => [edge.hashCode, edge]));
@@ -56,7 +56,7 @@ export function meshShape(
     for (let i = 1; i < group.count; i += 2) {
       points.push(...e.lines.slice((group.start + i) * 3, (group.start + i) * 3 + 3));
     }
-    edges.push({ start, count: points.length / 3 - start, ref: refOfEdge(edge, shape) });
+    edges.push({ start, count: points.length / 3 - start, ref: refOfEdge(edge, bounds) });
   }
 
   const faceById = new Map(shape.faces.map((face) => [face.hashCode, face]));
@@ -66,7 +66,7 @@ export function meshShape(
     if (!face) throw new Error("The mesh has a face that the body does not have");
     const borders = face.edges.map((edge) => edgeNumber.get(edge.hashCode)).filter((n) => n !== undefined);
     faces.push({
-      start: group.start, count: group.count, ref: refOfFace(face, shape),
+      start: group.start, count: group.count, ref: refOfFace(face, bounds),
       owner: owners.get(surfaceKey(face)), borders: [...new Set(borders)],
     });
   }
@@ -77,6 +77,6 @@ export function meshShape(
     faces,
     edgePoints: Float32Array.from(points),
     edges,
-    bounds: [bb[0] as [number, number, number], bb[1] as [number, number, number]],
+    bounds,
   };
 }

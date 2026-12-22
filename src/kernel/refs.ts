@@ -13,6 +13,10 @@ const round = (n: number) => Math.round(n * 1e6) / 1e6 + 0;
 /** A pick may move by this share of the body's diagonal before it counts as gone. */
 const MAX_DRIFT = 0.25;
 
+/** A body's bounding box. It takes long to compute, so pass it around. */
+export type Bounds = [Vec, Vec];
+export const boundsOf = (body: Shape3D) => body.boundingBox.bounds as Bounds;
+
 interface Look { kind: string; at: Vec; dir: Vec }
 
 function lookOfEdge(edge: Edge): Look {
@@ -28,8 +32,7 @@ function lookOfFace(face: Face): Look {
   };
 }
 
-function toRef(look: Look, body: Shape3D): GeoRef {
-  const [low, high] = body.boundingBox.bounds as [Vec, Vec];
+function toRef(look: Look, [low, high]: Bounds): GeoRef {
   const at = look.at.map((v, i) => {
     const size = high[i] - low[i];
     return size > 1e-9 ? round((v - low[i]) / size) : 0;
@@ -37,11 +40,10 @@ function toRef(look: Look, body: Shape3D): GeoRef {
   return { kind: look.kind, at, dir: look.dir.map(round) as Vec };
 }
 
-export const refOfEdge = (edge: Edge, body: Shape3D) => toRef(lookOfEdge(edge), body);
-export const refOfFace = (face: Face, body: Shape3D) => toRef(lookOfFace(face), body);
+export const refOfEdge = (edge: Edge, bounds: Bounds) => toRef(lookOfEdge(edge), bounds);
+export const refOfFace = (face: Face, bounds: Bounds) => toRef(lookOfFace(face), bounds);
 
-function nearest(ref: GeoRef, looks: Look[], body: Shape3D, twoWay: boolean): number {
-  const [low, high] = body.boundingBox.bounds as [Vec, Vec];
+function nearest(ref: GeoRef, looks: Look[], [low, high]: Bounds, twoWay: boolean): number {
   const at = ref.at.map((v, i) => low[i] + v * (high[i] - low[i])) as Vec;
   let best = -1;
   let gap = length(sub(high, low)) * MAX_DRIFT;
@@ -58,9 +60,10 @@ function nearest(ref: GeoRef, looks: Look[], body: Shape3D, twoWay: boolean): nu
 export function findEdges(body: Shape3D, refs: GeoRef[]): Edge[] {
   const edges = body.edges;
   const looks = edges.map(lookOfEdge);
+  const bounds = boundsOf(body);
   const found = new Set<number>();
   for (const ref of refs) {
-    const i = nearest(ref, looks, body, true);
+    const i = nearest(ref, looks, bounds, true);
     if (i < 0) throw new Error("A picked edge no longer exists. Pick the edges again.");
     found.add(i);
   }
@@ -69,7 +72,7 @@ export function findEdges(body: Shape3D, refs: GeoRef[]): Edge[] {
 
 export function findFace(body: Shape3D, ref: GeoRef): Face {
   const faces = body.faces;
-  const i = nearest(ref, faces.map(lookOfFace), body, false);
+  const i = nearest(ref, faces.map(lookOfFace), boundsOf(body), false);
   if (i < 0) throw new Error("The picked face no longer exists. Pick a face again.");
   return faces[i];
 }
