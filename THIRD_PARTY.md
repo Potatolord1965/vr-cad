@@ -2,7 +2,7 @@
 
 | Project | License | What is used here |
 |---|---|---|
-| [FreeCAD](https://github.com/FreeCAD/FreeCAD) | LGPL-2.1-or-later | The toolbar icons in `src/icons`, unmodified. Its constraint solver PlaneGCS is a dependency for the coming sketcher. |
+| [FreeCAD](https://github.com/FreeCAD/FreeCAD) | LGPL-2.1-or-later | The toolbar icons in `src/icons`, unmodified, and its constraint solver PlaneGCS for drawn sketches, as WebAssembly from [planegcs](https://github.com/Salusoft89/planegcs). It is a separate file in the app and can be replaced. |
 | [Open CASCADE](https://github.com/Open-Cascade-SAS/OCCT) | LGPL-2.1 with exception | All geometry, as WebAssembly from [replicad-opencascadejs](https://github.com/sgenoud/replicad). It is a separate file in the app and can be replaced. |
 | [replicad](https://github.com/sgenoud/replicad) | MIT | Interface to Open CASCADE. |
 | [Three.js](https://github.com/mrdoob/three.js) | MIT | 3D view on the laptop. |

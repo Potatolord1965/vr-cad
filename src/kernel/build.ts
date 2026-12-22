@@ -6,7 +6,13 @@ import type { Shape3D, Drawing, PlaneName } from "replicad";
 import { evaluate, type Scope } from "../model/expr";
 import { resolveParameters } from "../model/document";
 import type { CadDocument, Feature, Profile, Expr, EdgeRule, EdgeSelector, BooleanOp, Plane } from "../model/types";
+import { areasOf, looseEnds, type Loop } from "../sketch/profile";
+import type { SketchSolver } from "../sketch/solve";
 import { findEdges, findFace, surfaceKey } from "./refs";
+
+let solver: SketchSolver | null = null;
+/** Drawn sketches need the solver, which loads separately. */
+export const setSolver = (loaded: SketchSolver) => { solver = loaded; };
 
 export interface FeatureStatus {
   id: string;
@@ -16,6 +22,10 @@ export interface FeatureStatus {
   ms: number;
 }
 
+/** Where a sketch lies: its origin and axes in the body's space. */
+export interface Frame { origin: Vec; x: Vec; y: Vec; z: Vec }
+type Vec = [number, number, number];
+
 export interface BuildResult {
   shape: Shape3D | null;
   status: FeatureStatus[];
@@ -23,6 +33,8 @@ export interface BuildResult {
   scope: Scope;
   /** Which feature first made each surface of the body, by `surfaceKey`. */
   owners: Map<string, string>;
+  /** The plane of the sketch that was asked for. */
+  frame: Frame | null;
   ms: number;
 }
 
@@ -39,6 +51,22 @@ const pos = (e: Expr, scope: Scope, what: string): number => {
   if (!(v > 0)) throw new Error(`${what} must be > 0 (got ${v})`);
   return v;
 };
+
+function drawLoop(loop: Loop): R.Blueprint {
+  let drawing: Drawing;
+  if ("circle" in loop) drawing = R.drawCircle(loop.circle.r).translate(loop.center);
+  else {
+    const pen = R.draw(loop.from);
+    loop.sides.forEach(({ to, via }, i) => {
+      // Ends exactly where it began, so that nothing has to close a tiny gap.
+      const end = i === loop.sides.length - 1 ? loop.from : to;
+      if (via) pen.threePointsArcTo(end, via);
+      else pen.lineTo(end);
+    });
+    drawing = pen.close();
+  }
+  return drawing.blueprint;
+}
 
 export function drawProfile(p: Profile, scope: Scope): Drawing {
   switch (p.kind) {
@@ -65,8 +93,18 @@ export function drawProfile(p: Profile, scope: Scope): Drawing {
       const r = w / 2;
       return R.draw([-a, -r]).hLineTo(a).tangentArc(0, 2 * r).hLineTo(-a).tangentArc(0, -2 * r).close();
     }
+    case "sketch": {
+      if (!solver) throw new Error("The sketch solver is not loaded");
+      const areas = areasOf(solver.solve(p.sketch, scope).sketch).map(({ outer, holes }) =>
+        holes.length ? new R.CompoundBlueprint([outer, ...holes].map(drawLoop)) : drawLoop(outer));
+      return new R.Drawing(areas.length === 1 ? areas[0] : new R.Blueprints(areas));
+    }
   }
 }
+
+/** Says when part of a drawn sketch is left out because it is not closed. */
+const looseWarning = (p: Profile) =>
+  p.kind === "sketch" && looseEnds(p.sketch).length ? "Some lines are not closed and were left out" : undefined;
 
 function combine(base: Shape3D | null, tool: Shape3D, op: BooleanOp): Shape3D {
   if (op === "new" || !base) {
@@ -133,8 +171,26 @@ function sketchPlane(plane: Plane, offset: number, body: Shape3D | null): R.Plan
   const [x, y, z] = normal.toTuple();
   // Keep the sketch upright: its X axis stays level.
   const xDir: [number, number, number] = Math.abs(z) > 0.999 ? [1, 0, 0] : [-y, x, 0];
-  const c = face.center.toTuple();
+  // The middle of the outline, which stays in place when the face gets holes.
+  // outerWire() deletes the face it is called on.
+  const [low, high] = face.clone().outerWire().boundingBox.bounds;
+  const center = face.center.toTuple();
+  const middle = center.map((_, i) => (low[i] + high[i]) / 2);
+  // A slanted face can miss the middle of its box; go back along the normal.
+  const lift = (center[0] - middle[0]) * x + (center[1] - middle[1]) * y + (center[2] - middle[2]) * z;
+  const c = [middle[0] + x * lift, middle[1] + y * lift, middle[2] + z * lift];
   return new R.Plane([c[0] + x * offset, c[1] + y * offset, c[2] + z * offset], xDir, [x, y, z]);
+}
+
+function frameOf(f: Feature, body: Shape3D | null, scope: Scope): Frame {
+  if (f.type !== "extrude" && f.type !== "revolve") throw new Error("This feature has no sketch");
+  const [offset, dx, dy] = f.type === "extrude"
+    ? [val(f.offset, scope, "Offset"), val(f.center[0], scope, "Center X"), val(f.center[1], scope, "Center Y")]
+    : [0, val(f.axisOffset, scope, "Axis offset"), 0];
+  const plane = sketchPlane(f.plane, offset, body);
+  const [x, y, z] = [plane.xDir, plane.yDir, plane.zDir].map((v) => v.toTuple() as Vec);
+  const o = plane.origin.toTuple();
+  return { origin: [0, 1, 2].map((i) => o[i] + x[i] * dx + y[i] * dy) as Vec, x, y, z };
 }
 
 type Applied = Shape3D | { shape: Shape3D; warning?: string };
@@ -149,7 +205,7 @@ function applyFeature(f: Feature, shape: Shape3D | null, scope: Scope): Applied 
         .translate(cx, cy)
         .sketchOnPlane(sketchPlane(f.plane, val(f.offset, scope, "Offset"), shape))
         .extrude(d) as Shape3D;
-      return combine(shape, tool, f.op);
+      return { shape: combine(shape, tool, f.op), warning: looseWarning(f.profile) };
     }
     case "revolve": {
       const off = val(f.axisOffset, scope, "Axis offset");
@@ -162,7 +218,7 @@ function applyFeature(f: Feature, shape: Shape3D | null, scope: Scope): Applied 
       const sketch = drawing.translate(off, 0).sketchOnPlane(plane) as R.Sketch;
       // Revolve around the sketch plane's local Y axis through the plane origin.
       const tool = sketch.revolve(plane.yDir.toTuple(), { origin: plane.origin.toTuple(), angle }) as Shape3D;
-      return combine(shape, tool, f.op);
+      return { shape: combine(shape, tool, f.op), warning: looseWarning(f.profile) };
     }
     case "fillet": {
       const body = requireBody(shape, "Fillet");
@@ -192,16 +248,28 @@ function friendly(err: unknown): string {
   return "Geometry kernel could not compute this feature (try smaller values)";
 }
 
-export function buildDocument(doc: CadDocument): BuildResult {
+/** With `sketchOf`, stops before that feature and tells where its sketch lies. */
+export function buildDocument(doc: CadDocument, sketchOf?: string): BuildResult {
   const t0 = performance.now();
   const { scope, errors: paramErrors } = resolveParameters(doc.parameters);
   const status: FeatureStatus[] = [];
   const owners = new Map<string, string>();
   let shape: Shape3D | null = null;
-  const last = doc.rollback ?? doc.features.length - 1;
+  let frame: Frame | null = null;
+  const sketched = doc.features.findIndex((f) => f.id === sketchOf);
+  const last = sketched >= 0 ? sketched - 1 : doc.rollback ?? doc.features.length - 1;
 
   doc.features.forEach((f, i) => {
     const t = performance.now();
+    if (i === sketched) {
+      try {
+        frame = frameOf(f, shape, scope);
+        status.push({ id: f.id, ok: true, ms: 0 });
+      } catch (err) {
+        status.push({ id: f.id, ok: false, error: friendly(err), ms: 0 });
+      }
+      return;
+    }
     if (i > last || f.suppressed) {
       status.push({ id: f.id, ok: true, ms: 0 });
       return;
@@ -221,5 +289,5 @@ export function buildDocument(doc: CadDocument): BuildResult {
     }
   });
 
-  return { shape, status, owners, paramErrors, scope, ms: performance.now() - t0 };
+  return { shape, status, owners, frame, paramErrors, scope, ms: performance.now() - t0 };
 }

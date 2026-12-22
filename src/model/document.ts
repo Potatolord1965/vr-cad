@@ -166,5 +166,5 @@ export function renameParameter(doc: CadDocument, oldName: string, newName: stri
 
 export const RESERVED_NAMES = new Set([
   "XY", "XZ", "YZ", "new", "join", "cut", "intersect", "all", "vertical", "top", "bottom",
-  "circular", "rect", "circle", "polygon", "slot", "extrude", "revolve", "fillet", "chamfer", "shell",
+  "circular", "rect", "circle", "polygon", "slot", "sketch", "extrude", "revolve", "fillet", "chamfer", "shell",
 ]);

@@ -25,9 +25,11 @@ const nameOf = (field: ExprField) => field.label.replace(" °", "");
 const parameterOf = (doc: CadDocument, expr: Expr) =>
   typeof expr === "string" ? doc.parameters.find((p) => p.name === expr.trim()) : undefined;
 
-export function dimensionsOf(doc: CadDocument, f: Feature, scope: Scope): Dimension[] {
+/** `rule` is the dimension selected in the open sketch, which goes first. */
+export function dimensionsOf(doc: CadDocument, f: Feature, scope: Scope, rule?: number): Dimension[] {
   const fields = exprFields(f);
-  fields.sort((a, b) => Number(b.label === FIRST[f.type]) - Number(a.label === FIRST[f.type]));
+  const first = (x: ExprField) => (rule === undefined ? x.label === FIRST[f.type] : x.rule === rule);
+  fields.sort((a, b) => Number(first(b)) - Number(first(a)));
   return fields.flatMap((field) => {
     const expr = field.get(f);
     const source = parameterOf(doc, expr)?.expr ?? expr;

@@ -14,7 +14,6 @@ static func of(content: Control, pixels: Vector2, width: float) -> UiPanel:
 	content.size = pixels
 	panel._view = VIEWPORT.instantiate()
 	panel._view.viewport_size = pixels
-	panel._view.unshaded = true
 	panel._view.input_keyboard = false
 	panel._view.get_node("Viewport").add_child(content)
 	panel._setup(Vector2(width, width * pixels.y / pixels.x))
@@ -30,6 +29,14 @@ static func keyboard(width: float) -> UiPanel:
 
 func _setup(metres: Vector2) -> void:
 	size = metres
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	# An open sketch is drawn over the body it lies in, but not over panels.
+	material.render_priority = 6
+	_view.material = material
 	_view.screen_size = metres
 	_view.collision_layer = 0
 	_body = _view.get_node("StaticBody3D")

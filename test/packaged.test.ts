@@ -3,7 +3,7 @@
 import { connect } from "node:net";
 import { expect, it } from "vitest";
 import { proof } from "../desktop/server";
-import { FRAME, JSON_MESSAGE, MESH, packJson, Reader } from "../src/link/protocol";
+import { FRAME, JSON_MESSAGE, MESH, packJson, Reader, VERSION } from "../src/link/protocol";
 import { CODE, startLaptop } from "./laptop";
 
 const { PACKAGED_APP } = process.env;
@@ -20,7 +20,7 @@ it.skipIf(!PACKAGED_APP)("sends the model, window and toolbar", async () => {
       if (kind !== JSON_MESSAGE) continue;
       const message = JSON.parse(new TextDecoder().decode(payload));
       got.add(message.t);
-      if (message.t === "hello") socket.write(packJson({ t: "auth", version: 1, proof: proof(CODE, message.nonce) }));
+      if (message.t === "hello") socket.write(packJson({ t: "auth", version: VERSION, proof: proof(CODE, message.nonce) }));
     }
   });
   await expect.poll(() => [...got], { timeout: 60_000 })

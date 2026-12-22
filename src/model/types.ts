@@ -20,11 +20,49 @@ export interface GeoRef {
 export type PlaneName = "XY" | "XZ" | "YZ";
 export type Plane = PlaneName | { face: GeoRef };
 
+/**
+ * A drawn sketch. Points, curves and rules share one series of ids, which are
+ * numbers so that renaming a parameter never touches them. Three things exist
+ * in every sketch without being listed: the origin (0) and the axes (-1, -2).
+ * Positions are as last solved; building solves again, because a rule's value
+ * may depend on parameters.
+ */
+export interface Sketch {
+  nextId: number;
+  points: SketchPoint[];
+  curves: SketchCurve[];
+  rules: SketchRule[];
+}
+
+export interface SketchPoint { id: number; x: number; y: number }
+
+/** Curves that meet share the point. Construction curves only guide others. */
+export type SketchCurve = { id: number; construction?: boolean } & (
+  | { type: "line"; a: number; b: number }
+  /** Counter-clockwise from a to b. */
+  | { type: "arc"; c: number; a: number; b: number }
+  | { type: "circle"; c: number; r: number }
+);
+
+export type SketchRuleType =
+  | "horizontal" | "vertical" | "parallel" | "perpendicular" | "tangent" | "equal" | "on" | "fixed"
+  | "length" | "distance" | "radius" | "diameter" | "angle";
+
+export interface SketchRule {
+  id: number;
+  type: SketchRuleType;
+  /** The points and curves it is about. */
+  of: number[];
+  /** For dimensions: millimetres or degrees. */
+  value?: Expr;
+}
+
 export type Profile =
   | { kind: "rect"; width: Expr; height: Expr; cornerRadius: Expr }
   | { kind: "circle"; radius: Expr }
   | { kind: "polygon"; sides: Expr; radius: Expr }
-  | { kind: "slot"; length: Expr; width: Expr };
+  | { kind: "slot"; length: Expr; width: Expr }
+  | { kind: "sketch"; sketch: Sketch };
 
 export type BooleanOp = "new" | "join" | "cut" | "intersect";
 

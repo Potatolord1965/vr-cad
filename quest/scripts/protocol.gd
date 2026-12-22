@@ -1,8 +1,8 @@
 class_name Protocol
 extends RefCounted
-## Wire format shared with laptop/VRCADLink/vrcad_link/protocol.py.
+## Wire format shared with src/link/protocol.ts on the laptop.
 
-const VERSION := 1
+const VERSION := 2
 const TCP_PORT := 47810
 const UDP_PORT := 47811
 const DISCOVERY_QUERY := "VRCAD?1"

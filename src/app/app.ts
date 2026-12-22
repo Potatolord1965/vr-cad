@@ -1,13 +1,17 @@
 import { DocumentStore } from "../model/store";
 import {
   applyPicks, createFeature, sampleDocument, emptyDocument, serialize, deserialize, parseExprInput,
-  isValidParamName, renameParameter,
+  isValidParamName, renameParameter, resolveParameters,
 } from "../model/document";
 import { evaluate } from "../model/expr";
+import wasmGcsUrl from "@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url";
 import { newId } from "../model/ids";
-import type { CadDocument, Expr, Feature } from "../model/types";
+import type { CadDocument, Expr, Feature, Sketch } from "../model/types";
 import { KernelClient } from "../kernel/client";
 import type { RebuildResult } from "../kernel/worker";
+import { SketchEditor, type ConstraintCommand, type Tool } from "../sketch/editor";
+import { SketchSolver } from "../sketch/solve";
+import type { Vec2 } from "../sketch/geometry";
 import { COMMANDS, FIXED, GROUPS, type Command } from "./commands";
 import { $, askText, confirmed, el } from "./dom";
 import { fieldsFor, ICONS, PROFILE_DEFAULTS } from "./fields";
@@ -21,6 +25,10 @@ const SAVED_AS_KEY = "vrcad.savedAs";
 const finishTyping = () => (document.activeElement as HTMLElement | null)?.blur();
 const noPicks = (): PickSet => ({ faces: new Set(), edges: new Set() });
 
+/** The drawn sketch of a feature, if it has one. */
+const sketchOf = (f: Feature | undefined): Sketch | null =>
+  f && "profile" in f && f.profile.kind === "sketch" ? f.profile.sketch : null;
+
 const exprText = (e: Expr) => String(e);
 
 export class App {
@@ -32,6 +40,12 @@ export class App {
   busy = false;
   /** Faces and edges picked on the model, by their number in the mesh. */
   picks: PickSet = noPicks();
+  /** The feature whose sketch is open. */
+  sketching: { id: string; editor: SketchEditor } | null = null;
+  private solver: SketchSolver | null = null;
+  /** What the open sketch lies on, to rebuild only when that changes. */
+  private sketchBase = "";
+  private sketchPanels = "";
   private headset: Headset;
   private firstMesh = true;
   /** The document as last saved or opened, to notice unsaved changes. */
@@ -41,6 +55,7 @@ export class App {
     this.store = new DocumentStore(this.loadSaved() ?? sampleDocument());
     this.viewport = new Viewport($("#viewport"));
     this.viewport.onPick = (pick, add) => this.pick(pick, add);
+    this.viewport.onSketch = (action, at, reach) => this.sketchPointer(action, at, reach);
     this.headset = new Headset(this);
 
     this.kernel.onResult = (r) => this.onResult(r);
@@ -48,7 +63,8 @@ export class App {
     this.kernel.onBusy = (b) => { this.busy = b; this.renderStatus(); };
 
     this.store.subscribe((doc) => {
-      this.kernel.request(doc);
+      this.updateSketch();
+      this.rebuild();
       localStorage.setItem(STORAGE_KEY, serialize(doc));
       this.renderPanels();
     });
@@ -59,8 +75,9 @@ export class App {
 
     void this.kernel.init().then((ms) => {
       console.info(`OCCT ready in ${ms.toFixed(0)} ms`);
-      this.kernel.request(this.store.doc);
+      this.rebuild();
     });
+    void SketchSolver.load(wasmGcsUrl).then((solver) => { this.solver = solver; this.renderPanels(); });
   }
 
   // ---------- data ----------
@@ -79,6 +96,7 @@ export class App {
   }
 
   select(id: string | null) {
+    if (this.sketching && this.sketching.id !== id) this.finishSketch();
     this.selectedId = id;
     this.setPicks(noPicks());
   }
@@ -91,6 +109,7 @@ export class App {
 
   /** A click on the model, here or in the headset. Selects the feature behind it too. */
   pick(pick: Pick | null, add: boolean) {
+    if (this.sketching) return;
     finishTyping();
     const mesh = this.result?.mesh;
     if (!pick || !mesh) {
@@ -130,6 +149,7 @@ export class App {
       if (d.rollback !== null) d.rollback = at;
     });
     this.select(f.id);
+    if (shape === "sketch") this.openSketch(f.id);
   }
 
   private deleteFeature(id: string) {
@@ -144,7 +164,106 @@ export class App {
     });
   }
 
+  // ---------- sketching ----------
+
+  private rebuild() {
+    const { doc } = this.store;
+    if (!this.sketching) return this.kernel.request(doc);
+    const { id } = this.sketching;
+    const at = doc.features.findIndex((f) => f.id === id);
+    const base = JSON.stringify([id, doc.parameters, doc.features.slice(0, at), { ...doc.features[at], profile: null }]);
+    if (base !== this.sketchBase) this.kernel.request(doc, id);
+    this.sketchBase = base;
+  }
+
+  openSketch(id: string) {
+    const { solver } = this;
+    if (!solver || this.sketching) return;
+    const feature = () => this.store.doc.features.find((f) => f.id === id);
+    if (!sketchOf(feature())) return;
+    this.select(id);
+    const editor = new SketchEditor(solver, {
+      sketch: () => sketchOf(feature())!,
+      store: (sketch) => this.updateFeature(id, (f) => { if ("profile" in f) f.profile = { kind: "sketch", sketch }; }),
+      scope: () => resolveParameters(this.store.doc.parameters).scope,
+      changed: () => this.showSketch(),
+    });
+    this.sketching = { id, editor };
+    this.sketchBase = "";
+    this.rebuild();
+    this.renderPanels();
+  }
+
+  finishSketch() {
+    const { sketching } = this;
+    if (!sketching) return;
+    this.sketching = null;
+    this.viewport.closeSketch();
+    // Nothing was drawn, so there is nothing to build.
+    const f = this.store.doc.features.find((x) => x.id === sketching.id);
+    if (sketchOf(f)?.curves.length === 0) this.deleteFeature(sketching.id);
+    else this.rebuild();
+    this.headset.sendSketch();
+    this.renderPanels();
+  }
+
+  /** The document changed, maybe through undo. */
+  private updateSketch() {
+    if (!this.sketching) return;
+    const { id, editor } = this.sketching;
+    if (sketchOf(this.store.doc.features.find((f) => f.id === id))) {
+      editor.refresh();
+      this.showSketch();
+      return;
+    }
+    this.sketching = null;
+    this.viewport.closeSketch();
+    this.headset.sendSketch();
+  }
+
+  sketchPointer(action: "move" | "down" | "up" | "leave", at: Vec2, reach: number) {
+    if (action === "down") finishTyping();
+    const editor = this.sketching?.editor;
+    if (action === "leave") editor?.leave();
+    else editor?.pointer(action, at, reach);
+  }
+
+  /** How far the board reaches from the sketch's origin. */
+  sketchExtent(): number {
+    const [low, high] = this.result?.mesh.bounds ?? [[0, 0, 0], [0, 0, 0]];
+    const body = Math.hypot(...low.map((v, i) => high[i] - v)) * 0.55;
+    return Math.max(40, body, (this.sketching?.editor.extent() ?? 0) * 1.25);
+  }
+
+  get sketchHint(): string {
+    if (!this.sketching) return "";
+    const { editor } = this.sketching;
+    const turned = this.selected?.type === "revolve" && !editor.sketch.curves.length;
+    return editor.hint + (turned ? ". The shape will turn around the green axis" : "");
+  }
+
+  private showSketch() {
+    const { sketching, result } = this;
+    if (!sketching || result?.sketchOf !== sketching.id || !result.frame) return;
+    const { editor } = sketching;
+    this.viewport.openSketch(result.frame, this.sketchExtent());
+    this.viewport.drawSketch(editor.view());
+    this.headset.sendSketch();
+    // The pointer moves often, and the panels show little of that.
+    const panels = JSON.stringify([editor.tool, [...editor.selection], this.sketchHint]);
+    if (panels === this.sketchPanels) return;
+    const typed = editor.dimension?.id;
+    const before = this.sketchPanels;
+    this.sketchPanels = panels;
+    this.renderPanels();
+    // A dimension that was just made or selected can be typed at once.
+    if (typed !== undefined && !before.includes(`[${typed}]`)) {
+      document.querySelector<HTMLInputElement>(`#props input[data-rule="${typed}"]`)?.select();
+    }
+  }
+
   private onResult(r: RebuildResult) {
+    if (r.sketchOf !== this.sketching?.id) return; // asked for before the sketch opened or closed
     // Numbers only stay the same while the body keeps its shape.
     const old = this.result?.mesh;
     if (old?.faces.length !== r.mesh.faces.length || old.edges.length !== r.mesh.edges.length) this.picks = noPicks();
@@ -157,6 +276,12 @@ export class App {
       this.firstMesh = false;
       this.viewport.fit();
     }
+    if (this.sketching && !r.frame) {
+      this.setStatus(r.status.find((s) => s.id === r.sketchOf)?.error ?? "This sketch has no plane", true);
+      this.finishSketch();
+      return;
+    }
+    this.showSketch();
     this.renderPanels();
   }
 
@@ -170,8 +295,10 @@ export class App {
       return b;
     };
     for (const g of [{ title: "Edit", commands: FIXED }, ...GROUPS]) {
-      $("#tools").append(el("div", { class: "group" },
-        el("div", { class: "buttons" }, ...g.commands.map(button)), el("small", { textContent: g.title })));
+      const group = el("div", { class: "group" },
+        el("div", { class: "buttons" }, ...g.commands.map(button)), el("small", { textContent: g.title }));
+      if (g.commands !== FIXED) group.dataset.sketch = String("sketch" in g);
+      $("#tools").append(group);
     }
     $("#add-param").addEventListener("click", () => this.addParameter());
     const name = $<HTMLInputElement>("#name");
@@ -184,11 +311,19 @@ export class App {
 
   enabled(name: string): boolean {
     const { add } = COMMANDS.get(name)!;
+    const editor = this.sketching?.editor;
+    if (/^(tool|rule|sketch)-/.test(name)) {
+      if (name === "sketch-delete" || name === "sketch-construction") return !!editor?.selection.size;
+      return !!editor;
+    }
+    if (editor && !["undo", "redo", "save"].includes(name)) return false;
+    if (add?.shape === "sketch" && !this.solver) return false;
     const body = !!this.result?.mesh.indices.length;
     if (add) return body || (!add.op && (add.type === "extrude" || add.type === "revolve"));
     switch (name) {
       case "undo": return this.store.canUndo;
       case "redo": return this.store.canRedo;
+      case "edit-sketch": return !!this.solver && !!sketchOf(this.selected);
       case "delete": case "suppress": return !!this.selected;
       case "export-step": case "export-stl": return body;
       default: return true;
@@ -202,11 +337,21 @@ export class App {
     const { add } = COMMANDS.get(name)!;
     try {
       if (add) this.addFeature(add);
+      else if (this.sketching && /^(tool|rule|sketch)-/.test(name)) this.sketchCommand(name, this.sketching.editor);
       else if (name.startsWith("view-")) this.viewport.setView(name.slice(5) as "iso");
       else await this.run(name);
     } catch (e) {
       this.setStatus((e as Error).message, true);
     }
+  }
+
+  private sketchCommand(name: string, editor: SketchEditor) {
+    if (name.startsWith("tool-")) editor.setTool(name.slice(5) as Tool);
+    else if (name.startsWith("rule-")) editor.constrain(name.slice(5) as ConstraintCommand);
+    else if (name === "sketch-delete") editor.deleteSelected();
+    else if (name === "sketch-construction") editor.toggleConstruction();
+    else if (name === "sketch-face") this.viewport.faceSketch();
+    else this.finishSketch();
   }
 
   private async run(name: string) {
@@ -215,6 +360,7 @@ export class App {
       case "undo": this.store.undo(); break;
       case "redo": this.store.redo(); break;
       case "delete": this.deleteFeature(this.selectedId!); break;
+      case "edit-sketch": this.openSketch(this.selectedId!); break;
       case "suppress": this.updateFeature(this.selectedId!, (f) => { f.suppressed = !f.suppressed; }); break;
       case "new":
         if (await this.mayDiscard()) this.replaceDocument(emptyDocument(), null);
@@ -275,10 +421,19 @@ export class App {
       else if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? this.store.redo() : this.store.undo(); }
       else if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); this.store.redo(); }
       else if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); void this.command("save"); }
+      else if (!typing && this.sketching && this.sketchKey(e.key, this.sketching.editor)) e.preventDefault();
       else if (!typing && (e.key === "Delete" || e.key === "Backspace") && this.selectedId) {
         this.deleteFeature(this.selectedId);
       } else if (!typing && e.key === "f") this.viewport.fit();
     });
+  }
+
+  private sketchKey(key: string, editor: SketchEditor): boolean {
+    if (key === "Escape") { if (!editor.stop()) editor.setTool("select"); }
+    else if (key === "Enter") { if (!editor.stop()) this.finishSketch(); }
+    else if (key === "Delete" || key === "Backspace") editor.deleteSelected();
+    else return false;
+    return true;
   }
 
   // ---------- rendering ----------
@@ -292,8 +447,19 @@ export class App {
     if (document.activeElement !== name) name.value = this.store.doc.name;
     document.querySelectorAll<HTMLButtonElement>("[data-command]").forEach((b) => {
       b.disabled = !this.enabled(b.dataset.command!);
+      b.classList.toggle("on", b.dataset.command === this.activeCommand);
     });
+    document.querySelectorAll<HTMLElement>("#tools [data-sketch]").forEach((group) => {
+      group.hidden = group.dataset.sketch !== String(!!this.sketching);
+    });
+    $("#hint").textContent = this.sketchHint;
+    $("#hint").classList.toggle("err", !!this.sketching?.editor.problem);
     this.headset.sendState();
+  }
+
+  /** The command of the drawing tool in use. */
+  get activeCommand(): string | null {
+    return this.sketching ? `tool-${this.sketching.editor.tool}` : null;
   }
 
   private exprInput(value: Expr, onCommit: (v: Expr) => void, check?: (v: Expr) => string | null) {
@@ -404,13 +570,23 @@ export class App {
     if (s && !s.ok) box.append(el("div", { class: "error", textContent: s.error ?? "Failed" }));
     if (s?.warning) box.append(el("div", { class: "warning", textContent: s.warning }));
 
+    if (sketchOf(f)) {
+      const name = this.sketching ? "sketch-finish" : "edit-sketch";
+      const b = el("button", { class: "primary wide", textContent: this.sketching ? "Finish sketch" : "Edit sketch", disabled: !this.enabled(name) });
+      b.addEventListener("click", () => void this.command(name));
+      box.append(b);
+    }
     for (const field of fieldsFor(f)) {
       if (field.kind === "heading") { box.append(el("h3", { textContent: field.label })); continue; }
       const label = el("label", { textContent: field.label });
       if (field.kind === "select") {
         const sel = el("select");
         for (const [v, t] of field.options) sel.append(el("option", { value: v, textContent: t, selected: field.get(f) === v }));
-        sel.addEventListener("change", () => this.updateFeature(f.id, (x) => field.set(x, sel.value)));
+        sel.addEventListener("change", () => {
+          sel.blur();
+          this.updateFeature(f.id, (x) => field.set(x, sel.value));
+          if (!sketchOf(f)) this.openSketch(f.id); // only if it has one now
+        });
         box.append(el("div", { class: "field" }, label, sel));
       } else {
         const v = field.get(f);
@@ -418,6 +594,7 @@ export class App {
         let err: string | null = null;
         try { if (typeof v === "string") evald = `= ${+evaluate(v, scope).toFixed(4)}`; } catch (e) { err = (e as Error).message; }
         const input = this.exprInput(v, (nv) => this.updateFeature(f.id, (x) => field.set(x, nv)), () => err);
+        if (field.rule !== undefined) input.dataset.rule = String(field.rule);
         const row = el("div", { class: "field" }, label, input);
         if (evald || err) row.append(el("span", { class: "evald", textContent: err ?? evald }));
         box.append(row);

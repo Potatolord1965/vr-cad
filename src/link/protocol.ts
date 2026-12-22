@@ -2,7 +2,7 @@
 // See docs/protocol.md. Used by the window and by Electron's main process.
 import type { MeshData } from "../kernel/mesh";
 
-export const VERSION = 1;
+export const VERSION = 2;
 export const TCP_PORT = 47810;
 export const UDP_PORT = 47811;
 export const DISCOVERY_QUERY = "VRCAD?1";

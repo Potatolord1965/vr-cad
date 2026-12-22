@@ -49,6 +49,9 @@ func _init(of_hand: Hand) -> void:
 		var material := StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.albedo_color = Color(0.45, 0.8, 1.0)
+		# After an open sketch and the panels, which would dim it.
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.render_priority = 7
 		node.material_override = material
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
@@ -118,18 +121,20 @@ func _touch() -> bool:
 		return false
 	for panel in _usable():
 		var local := panel.global_transform.affine_inverse() * hand.fingertip
-		if not panel.contains(local) or absf(local.z) > TOUCH_RANGE:
+		# Metres above the panel, also when it is scaled with the model.
+		var lift := local.z * panel.global_basis.z.length()
+		if not panel.contains(local) or absf(lift) > TOUCH_RANGE:
 			continue
 		if _pressed and not _touching:
 			break  # finish what the ray started
 		_move_on(panel, panel.global_transform * Vector3(local.x, local.y, 0.0))
 		if not _touching:
 			# Only a finger that comes from the front can press.
-			_touching = local.z > TOUCH_RELEASE
+			_touching = lift > TOUCH_RELEASE
 			return true
-		if not _pressed and local.z <= 0.0:
+		if not _pressed and lift <= 0.0:
 			_press()
-		elif _pressed and local.z > TOUCH_RELEASE:
+		elif _pressed and lift > TOUCH_RELEASE:
 			_release()
 		return true
 	if _touching:
