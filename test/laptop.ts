@@ -15,7 +15,9 @@ export async function startLaptop(packaged?: string): Promise<{ port: number }> 
   const program = packaged ?? (createRequire(import.meta.url)("electron") as unknown as string);
   const app = spawn(program, [
     ...(packaged ? [] : ["."]), `--user-data-dir=${join(folder, "profile")}`,
-    ...(process.platform === "linux" ? ["--no-sandbox"] : []), "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+    ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+    // Test machines draw in software, except Macs, which have Metal.
+    ...(process.platform === "darwin" ? [] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]),
   ], {
     env: {
       ...process.env, VRCAD_TCP: String(port), VRCAD_UDP: String(port + 1), VRCAD_CODE: CODE,

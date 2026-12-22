@@ -31,6 +31,10 @@ jobs:
       - run: npm run package
         env:
           GH_TOKEN: ${{ github.token }}
+          # Only an ad-hoc signature, but without one Macs call the app damaged.
+          CSC_FOR_PULL_REQUEST: true
+      - if: matrix.name == 'macos'
+        run: codesign --verify --deep --strict --verbose "release/mac-arm64/VR CAD.app"
       - name: Start the packaged app
         shell: bash
         env:
